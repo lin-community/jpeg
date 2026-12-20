@@ -407,3 +407,11 @@ fun TestConcurrentDefaultLoader(t: ^testing.Test) {
 		}
 	}
 }
+
+@Test
+fun TestLoadLibraryFromMissingPathFailsCleanly(t: ^testing.Test) {
+	match LoadLibraryFrom("__lin_jpeg_missing_library__.dylib") {
+		.Ok(_) => t.Fail("expected LoadLibraryFrom to fail")
+		.Err(e) => t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+	}
+}
