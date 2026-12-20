@@ -1,5 +1,6 @@
 //! Idiomatic high-level Lin wrappers for `libjpeg-turbo` (TurboJPEG API) built on `src/raw.lin`.
 
+import core.mem
 import std.ffi
 
 /// Default JPEG encoding quality (`1..=100`).
@@ -237,13 +238,37 @@ fun LastTjError(api: ^Api, handle: tjhandle, errCode: I32, fallback: String) -> 
 	JpegError.FromTurboJpeg(errCode, tjCode, msg)
 }
 
+@ReprC
+struct RawListU8 {
+	data: ?*ffi.CVoid
+	len: I64
+	cap: I64
+	elemSize: USize
+	elemKind: ffi.CInt
+	elemDesc: ?*ffi.CVoid
+}
+
+@Extern("lin_list_new_traced")
+fun rawListNewU8(elemSize: USize, cap: I64, kind: ffi.CInt, desc: ?*ffi.CVoid) -> List[U8]
+
+/// Copies `count` raw bytes from `ptr` into a freshly allocated `List[U8]` using bulk `mem.Copy`
+/// (preallocated via the runtime List constructor instead of per-byte `Push`).
 fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
-	let out: List[U8] = []
-	if count <= 0 { return out }
-	var i: I64 = 0
-	for i < count {
-		out.Push(unsafe ptr[i])
-		i += 1
+	if count <= 0 {
+		let empty: List[U8] = []
+		return empty
+	}
+	let out = unsafe { rawListNewU8(1 as USize, count, 0 as ffi.CInt, .None) }
+	unsafe {
+		let addr = *(&out as *USize)
+		let rp = addr as *RawListU8
+		match (*rp).data {
+			.Some(dp) => {
+				mem.Copy(dp as *U8, ptr, count)
+				(*rp).len = count
+			}
+			.None => {}
+		}
 	}
 	out
 }
@@ -308,6 +333,9 @@ fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelForma
 		return .Err(JpegError.New(ERR_DECODE_FAILED, "invalid decoded image size"))
 	}
 	let dstBuf = unsafe ffi.AllocBytes(byteLen)
+	if dstBuf as USize == 0 as USize {
+		return .Err(JpegError.New(ERR_ALLOCATION_FAILED, "failed to allocate decoded pixel buffer"))
+	}
 	defer {
 		unsafe ffi.Free(dstBuf)
 	}
@@ -376,12 +404,13 @@ def Encoder {
 
 	pub fun Close(self) -> Unit ! JpegError {
 		match self.state.handle {
-			.Some(_) => {
-				let rc = self.state.api.tjDestroy(self.state.handle)
-				self.state.handle = .None
+			.Some(h) => {
+				let rc = self.state.api.tjDestroy(.Some(h))
 				if rc != 0 {
+					// Retain the handle so a failed destroy is not silently leaked/lost.
 					return .Err(JpegError.FromTurboJpeg(ERR_ENCODE_FAILED, rc, "tjDestroy failed"))
 				}
+				self.state.handle = .None
 				.Ok(.())
 			}
 			.None => .Ok(.())
@@ -451,12 +480,13 @@ def Decoder {
 
 	pub fun Close(self) -> Unit ! JpegError {
 		match self.state.handle {
-			.Some(_) => {
-				let rc = self.state.api.tjDestroy(self.state.handle)
-				self.state.handle = .None
+			.Some(h) => {
+				let rc = self.state.api.tjDestroy(.Some(h))
 				if rc != 0 {
+					// Retain the handle so a failed destroy is not silently leaked/lost.
 					return .Err(JpegError.FromTurboJpeg(ERR_DECODE_FAILED, rc, "tjDestroy failed"))
 				}
+				self.state.handle = .None
 				.Ok(.())
 			}
 			.None => .Ok(.())

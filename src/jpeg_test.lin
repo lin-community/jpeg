@@ -310,3 +310,100 @@ fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
 		.Err(err) => t.Assert(err.IsContextClosed())
 	}
 }
+
+@Test
+fun TestMacOsKegOnlyCandidates(t: ^testing.Test) {
+	let mac = ResolveLibraryCandidates("", "", "macos")
+	var hasArmKeg = false
+	var hasIntelKeg = false
+	var i: I64 = 0
+	for i < mac.Len() {
+		if mac[i] == "/opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.dylib" {
+			hasArmKeg = true
+		}
+		if mac[i] == "/usr/local/opt/jpeg-turbo/lib/libturbojpeg.dylib" {
+			hasIntelKeg = true
+		}
+		i += 1
+	}
+	t.Assert(hasArmKeg)
+	t.Assert(hasIntelKeg)
+}
+
+@Test
+fun TestLoaderIteratesCandidatesOnMissingSymbols(t: ^testing.Test) {
+	let missing = "__lin_jpeg_missing_candidate_path__"
+	let paths: List[String] = []
+	let sysLib = if HostOsName() == "windows" {
+		"kernel32.dll"
+	} else if HostOsName() == "macos" {
+		"/usr/lib/libSystem.B.dylib"
+	} else {
+		"libc.so.6"
+	}
+	paths.Push(sysLib)
+	paths.Push(missing)
+	match LoadApiFromCandidates(paths) {
+		.Ok(_) => t.Fail("expected LoadApiFromCandidates to fail on system library")
+		.Err(e) => {
+			t.Assert(e.message.Contains(missing))
+			t.Assert(e.message.Contains(sysLib))
+			if e.code == ERR_SYMBOL_NOT_FOUND {
+				t.Assert(e.message.Contains("missing symbol"))
+			} else {
+				t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+			}
+		}
+	}
+
+	let none: List[String] = []
+	match LoadApiFromCandidates(none) {
+		.Ok(_) => t.Fail("expected library-not-found error")
+		.Err(e) => t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+	}
+}
+
+@Test
+fun TestBulkListCopyHelper(t: ^testing.Test) {
+	let src: List[U8] = [0 as U8, 1 as U8, 127 as U8, 128 as U8, 255 as U8]
+	var dst: List[U8] = []
+	fixed (src) {
+		let p = unsafe { src.AsPtr() }
+		dst = CopyBytesFromPtr(p, src.Len())
+	}
+	t.Equal(dst.Len(), 5)
+	var i: I64 = 0
+	for i < src.Len() {
+		t.Equal(dst[i], src[i])
+		i += 1
+	}
+	var emptyDst: List[U8] = []
+	fixed (src) {
+		emptyDst = CopyBytesFromPtr(unsafe { src.AsPtr() }, 0)
+	}
+	t.Equal(emptyDst.Len(), 0)
+}
+
+@Test
+fun TestConcurrentDefaultLoader(t: ^testing.Test) {
+	let tasks: List[Task[I64]] = []
+	var i: I64 = 0
+	for i < 8 {
+		tasks.Push(spawn {
+			match LoadApi("") {
+				.Ok(api) => api.Handle() as USize as I64
+				.Err(_) => 0
+			}
+		})
+		i += 1
+	}
+	var first: I64 = -1
+	for tk in tasks {
+		let h = tk.Join()
+		if first == -1 {
+			first = h
+		} else {
+			t.Equal(h, first)
+		}
+	}
+}

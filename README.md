@@ -64,6 +64,12 @@ This package loads `libturbojpeg` at runtime. If not already on your system's de
 brew install jpeg-turbo
 ```
 
+Homebrew installs `jpeg-turbo` keg-only (not linked into `/opt/homebrew/lib` or `/usr/local/lib`). The loader searches the standard keg-only prefix paths (`/opt/homebrew/opt/jpeg-turbo/lib` on Apple Silicon, `/usr/local/opt/jpeg-turbo/lib` on Intel) automatically; if your prefix differs, set:
+
+```bash
+export LIN_JPEG_LIB="$(brew --prefix jpeg-turbo)/lib/libturbojpeg.dylib"
+```
+
 ---
 
 ## Quick Start / 快速上手
