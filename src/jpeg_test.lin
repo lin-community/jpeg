@@ -1,0 +1,312 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+// --- Offline Unit Tests (always run, no external libturbojpeg required) ---
+
+@Test
+fun TestConstantsAndErrorHandling(t: ^testing.Test) {
+	t.Equal(TJPF_RGB, 0)
+	t.Equal(TJPF_GRAY, 6)
+	t.Equal(TJPF_RGBA, 7)
+	t.Equal(TJSAMP_444, 0)
+	t.Equal(TJSAMP_422, 1)
+	t.Equal(TJSAMP_420, 2)
+	t.Equal(TJSAMP_GRAY, 3)
+	t.Equal(TJCS_YCbCr, 1)
+	t.Equal(DEFAULT_QUALITY, 85)
+
+	t.Equal(ErrorCodeName(ERR_LIBRARY_NOT_FOUND), "ERR_LIBRARY_NOT_FOUND")
+	t.Equal(ErrorCodeName(ERR_SYMBOL_NOT_FOUND), "ERR_SYMBOL_NOT_FOUND")
+	t.Equal(ErrorCodeName(ERR_INVALID_ARGUMENT), "ERR_INVALID_ARGUMENT")
+	t.Equal(ErrorCodeName(ERR_CONTEXT_CLOSED), "ERR_CONTEXT_CLOSED")
+	t.Equal(ErrorCodeName(ERR_INIT_FAILED), "ERR_INIT_FAILED")
+	t.Equal(ErrorCodeName(ERR_DECODE_HEADER_FAILED), "ERR_DECODE_HEADER_FAILED")
+	t.Equal(ErrorCodeName(ERR_DECODE_FAILED), "ERR_DECODE_FAILED")
+	t.Equal(ErrorCodeName(ERR_ENCODE_FAILED), "ERR_ENCODE_FAILED")
+	t.Equal(ErrorCodeName(ERR_ALLOCATION_FAILED), "ERR_ALLOCATION_FAILED")
+	t.Equal(ErrorCodeName(-999), "ERR_UNKNOWN")
+
+	let missing = JpegError.FromLoadError(LoadError.New(ERR_LIBRARY_NOT_FOUND, "missing libturbojpeg"))
+	t.Assert(missing.IsLibraryMissing())
+	t.Assert(!missing.IsContextClosed())
+	t.Assert(!missing.IsInvalidArgument())
+	t.Assert(missing.ToString().Contains("ERR_LIBRARY_NOT_FOUND"))
+	t.Assert(missing.ToString().Contains("missing libturbojpeg"))
+
+	let closed = JpegError.New(ERR_CONTEXT_CLOSED, "encoder closed")
+	t.Assert(closed.IsContextClosed())
+
+	let badArg = JpegError.New(ERR_INVALID_ARGUMENT, "bad quality")
+	t.Assert(badArg.IsInvalidArgument())
+
+	let native = JpegError.FromTurboJpeg(ERR_DECODE_FAILED, TJERR_FATAL, "Not a JPEG file")
+	t.Equal(native.code, ERR_DECODE_FAILED)
+	t.Equal(native.tjCode, TJERR_FATAL)
+	t.Assert(native.ToString().Contains("Not a JPEG file"))
+}
+
+@Test
+fun TestPixelFormatsSubsamplingAndValidation(t: ^testing.Test) {
+	t.Equal(PixelFormatName(TJPF_RGB), "RGB")
+	t.Equal(PixelFormatName(TJPF_RGBA), "RGBA")
+	t.Equal(PixelFormatName(TJPF_GRAY), "GRAY")
+	t.Equal(PixelFormatName(TJPF_BGRA), "BGRA")
+	t.Equal(PixelFormatName(999), "UNKNOWN")
+
+	t.Equal(SubsamplingName(TJSAMP_444), "4:4:4")
+	t.Equal(SubsamplingName(TJSAMP_422), "4:2:2")
+	t.Equal(SubsamplingName(TJSAMP_420), "4:2:0")
+	t.Equal(SubsamplingName(TJSAMP_GRAY), "GRAY")
+	t.Equal(SubsamplingName(TJSAMP_UNKNOWN), "UNKNOWN")
+
+	t.Equal(ColorspaceName(TJCS_RGB), "RGB")
+	t.Equal(ColorspaceName(TJCS_YCbCr), "YCbCr")
+	t.Equal(ColorspaceName(TJCS_GRAY), "GRAY")
+	t.Equal(ColorspaceName(99), "UNKNOWN")
+
+	match PixelSize(TJPF_GRAY) {
+		.Ok(n) => t.Equal(n, 1)
+		.Err(e) => t.Fail("PixelSize(GRAY) failed: " + e.ToString())
+	}
+	match PixelSize(TJPF_RGB) {
+		.Ok(n) => t.Equal(n, 3)
+		.Err(e) => t.Fail("PixelSize(RGB) failed: " + e.ToString())
+	}
+	match PixelSize(TJPF_RGBA) {
+		.Ok(n) => t.Equal(n, 4)
+		.Err(e) => t.Fail("PixelSize(RGBA) failed: " + e.ToString())
+	}
+	match PixelSize(TJPF_UNKNOWN) {
+		.Ok(_) => t.Fail("expected error for TJPF_UNKNOWN")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+
+	let hdr = JpegHeader{
+		width: 320
+		height: 240
+		subsampling: TJSAMP_420
+		colorspace: TJCS_YCbCr
+	}
+	t.Equal(hdr.PixelCount(), 76800)
+	t.Equal(hdr.SubsamplingName(), "4:2:0")
+	t.Equal(hdr.ColorspaceName(), "YCbCr")
+	match hdr.BufferSize(TJPF_RGB) {
+		.Ok(sz) => t.Equal(sz, 230400)
+		.Err(e) => t.Fail("BufferSize failed: " + e.ToString())
+	}
+
+	let opts = EncodeOptions.Default()
+	t.Equal(opts.quality, 85)
+	t.Equal(opts.subsampling, TJSAMP_420)
+	t.Equal(opts.flags, 0)
+
+	let jpgMagic: List[U8] = [0xFF, 0xD8, 0xFF, 0xE0]
+	t.Assert(HasJpegMagic(jpgMagic))
+	let pngMagic: List[U8] = [0x89, 0x50, 0x4E, 0x47]
+	t.Assert(!HasJpegMagic(pngMagic))
+
+	// Validation errors fail before loading native library
+	match ValidateQuality(0) {
+		.Ok(_) => t.Fail("expected error for quality 0")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateQuality(101) {
+		.Ok(_) => t.Fail("expected error for quality 101")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateSubsampling(-1) {
+		.Ok(_) => t.Fail("expected error for invalid subsampling")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateDimensions(0, 16) {
+		.Ok(_) => t.Fail("expected error for zero width")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidatePixelBuffer(10, 4, 4, 0, TJPF_RGB) {
+		.Ok(_) => t.Fail("expected error for undersized RGB buffer")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+
+	let empty: List[U8] = []
+	match ReadHeader(empty) {
+		.Ok(_) => t.Fail("expected error for empty ReadHeader")
+		.Err(e) => t.Equal(e.code, ERR_DECODE_HEADER_FAILED)
+	}
+	match DecodeRgb(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgb")
+		.Err(e) => t.Equal(e.code, ERR_DECODE_HEADER_FAILED)
+	}
+	match EncodeRgb(empty, 8, 8, 85) {
+		.Ok(_) => t.Fail("expected error for empty EncodeRgb")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+}
+
+@Test
+fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
+	let win = ResolveLibraryCandidates("C:\\custom\\turbojpeg.dll", "libturbojpeg.dll", "windows")
+	t.Assert(win.Len() >= 3)
+	t.Equal(win[0], "C:\\custom\\turbojpeg.dll")
+	t.Equal(win[1], "libturbojpeg.dll")
+	t.Equal(win[2], "turbojpeg.dll")
+
+	let mac = ResolveLibraryCandidates("", "/custom/libturbojpeg.dylib", "macos")
+	t.Assert(mac.Len() >= 2)
+	t.Equal(mac[0], "/custom/libturbojpeg.dylib")
+
+	let linux = ResolveLibraryCandidates("", "", "linux")
+	t.Assert(linux.Len() >= 2)
+	t.Equal(linux[0], "libturbojpeg.so.0")
+	t.Equal(linux[1], "libturbojpeg.so")
+
+	// IsAvailable() must never panic even when libturbojpeg is not installed.
+	let avail = IsAvailable()
+	if avail {
+		t.Assert(LoadedLibraryPath().Len() > 0)
+	}
+}
+
+// --- End-to-End TurboJPEG Tests (auto-run when libturbojpeg is available) ---
+
+fun MakeTestRgb(width: I32, height: I32) -> List[U8] {
+	let out: List[U8] = []
+	var y: I32 = 0
+	for y < height {
+		var x: I32 = 0
+		for x < width {
+			out.Push((x * 15 & 0xFF) as U8)
+			out.Push((y * 19 & 0xFF) as U8)
+			out.Push(((x + y) * 11 & 0xFF) as U8)
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+fun MakeTestGray(width: I32, height: I32) -> List[U8] {
+	let out: List[U8] = []
+	var y: I32 = 0
+	for y < height {
+		var x: I32 = 0
+		for x < width {
+			out.Push((x * 8 + y * 8 & 0xFF) as U8)
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+@Test
+fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
+	if !IsAvailable() { return }
+
+	// 1. One-shot RGB encode -> ReadHeader -> DecodeRgb & DecodeRgba
+	let rgb = MakeTestRgb(16, 12)
+	let jpegBytes = match EncodeRgb(rgb, 16, 12, 90) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeRgb failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(HasJpegMagic(jpegBytes))
+
+	match ReadHeader(jpegBytes) {
+		.Ok(hdr) => {
+			t.Equal(hdr.width, 16)
+			t.Equal(hdr.height, 12)
+			t.Equal(hdr.subsampling, TJSAMP_420)
+		}
+		.Err(e) => t.Fail("ReadHeader failed: " + e.ToString())
+	}
+	match DecodeRgb(jpegBytes) {
+		.Ok(img) => {
+			t.Equal(img.width, 16)
+			t.Equal(img.height, 12)
+			t.Equal(img.channels, 3)
+			t.Equal(img.ByteLen(), 16 * 12 * 3)
+		}
+		.Err(e) => t.Fail("DecodeRgb failed: " + e.ToString())
+	}
+	match DecodeRgba(jpegBytes) {
+		.Ok(img) => {
+			t.Equal(img.width, 16)
+			t.Equal(img.height, 12)
+			t.Equal(img.channels, 4)
+			t.Equal(img.ByteLen(), 16 * 12 * 4)
+		}
+		.Err(e) => t.Fail("DecodeRgba failed: " + e.ToString())
+	}
+
+	// 2. Grayscale roundtrip
+	let gray = MakeTestGray(16, 16)
+	let grayJpeg = match EncodeGray(gray, 16, 16, 95) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeGray failed: " + e.ToString())
+			return
+		}
+	}
+	match ReadHeader(grayJpeg) {
+		.Ok(hdr) => t.Equal(hdr.subsampling, TJSAMP_GRAY)
+		.Err(e) => t.Fail("ReadHeader(gray) failed: " + e.ToString())
+	}
+	match DecodeGray(grayJpeg) {
+		.Ok(img) => {
+			t.Equal(img.channels, 1)
+			t.Equal(img.ByteLen(), 256)
+		}
+		.Err(e) => t.Fail("DecodeGray failed: " + e.ToString())
+	}
+
+	// 3. Reusable Encoder & Decoder + idempotent Close
+	let enc = match Encoder.New() {
+		.Ok(e) => e
+		.Err(err) => {
+			t.Fail("Encoder.New failed: " + err.ToString())
+			return
+		}
+	}
+	let dec = match Decoder.New() {
+		.Ok(d) => d
+		.Err(err) => {
+			_ = enc.Close()
+			t.Fail("Decoder.New failed: " + err.ToString())
+			return
+		}
+	}
+
+	let opts444 = EncodeOptions.WithSubsampling(95, TJSAMP_444)
+	let encBytes = match enc.Encode(rgb, 16, 12, 0, TJPF_RGB, opts444) {
+		.Ok(b) => b
+		.Err(err) => {
+			_ = enc.Close()
+			_ = dec.Close()
+			t.Fail("enc.Encode failed: " + err.ToString())
+			return
+		}
+	}
+	match dec.ReadHeader(encBytes) {
+		.Ok(hdr) => t.Equal(hdr.subsampling, TJSAMP_444)
+		.Err(err) => t.Fail("dec.ReadHeader failed: " + err.ToString())
+	}
+
+	_ = enc.Close()
+	t.Assert(enc.IsClosed())
+	_ = enc.Free()
+	match enc.Encode(rgb, 16, 12, 0, TJPF_RGB, opts444) {
+		.Ok(_) => t.Fail("expected ERR_CONTEXT_CLOSED on closed Encoder")
+		.Err(err) => t.Assert(err.IsContextClosed())
+	}
+
+	_ = dec.Close()
+	t.Assert(dec.IsClosed())
+	_ = dec.Free()
+	match dec.ReadHeader(encBytes) {
+		.Ok(_) => t.Fail("expected ERR_CONTEXT_CLOSED on closed Decoder")
+		.Err(err) => t.Assert(err.IsContextClosed())
+	}
+}

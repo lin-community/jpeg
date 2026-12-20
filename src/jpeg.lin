@@ -1,0 +1,545 @@
+//! Idiomatic high-level Lin wrappers for `libjpeg-turbo` (TurboJPEG API) built on `src/raw.lin`.
+
+import std.ffi
+
+/// Default JPEG encoding quality (`1..=100`).
+pub const DEFAULT_QUALITY: I32 = 85
+/// Minimum valid JPEG encoding quality.
+pub const MIN_QUALITY: I32 = 1
+/// Maximum valid JPEG encoding quality.
+pub const MAX_QUALITY: I32 = 100
+/// Maximum JPEG image dimension (`65535`).
+pub const MAX_DIMENSION: I32 = 65535
+
+/// Metadata read from a JPEG bitstream header without decoding pixel data.
+pub struct JpegHeader {
+	pub width: I32
+	pub height: I32
+	/// Chrominance subsampling (`TJSAMP_*`).
+	pub subsampling: I32
+	/// JPEG colorspace (`TJCS_*`).
+	pub colorspace: I32
+}
+
+def JpegHeader {
+	/// Returns the total number of pixels (`width * height`).
+	pub fun PixelCount(self) -> I64 {
+		self.width as I64 * self.height as I64
+	}
+
+	/// Returns a human-readable chrominance subsampling name (e.g. `"4:2:0"`).
+
+	pub fun SubsamplingName(self) -> String {
+		SubsamplingName(self.subsampling)
+	}
+
+	/// Returns a human-readable colorspace name (e.g. `"YCbCr"`).
+
+	pub fun ColorspaceName(self) -> String {
+		ColorspaceName(self.colorspace)
+	}
+
+	/// Returns the byte length required to decode this image into `pixelFormat`.
+
+	pub fun BufferSize(self, pixelFormat: I32) -> I64 ! JpegError {
+		let bpp = try PixelSize(pixelFormat)
+		.Ok(self.PixelCount() * bpp as I64)
+	}
+}
+
+/// Decoded raw pixel buffer returned by `Decode`, `DecodeRgb`, `DecodeRgba`, or `DecodeGray`.
+pub struct DecodedImage {
+	pub width: I32
+	pub height: I32
+	/// TurboJPEG pixel format (`TJPF_*`).
+	pub pixelFormat: I32
+	/// Bytes per pixel (`1`, `3`, or `4`).
+	pub channels: I32
+	pub data: List[U8]
+}
+
+def DecodedImage {
+	/// Returns the tightly packed row stride in bytes (`width * channels`).
+	pub fun Stride(self) -> I32 {
+		self.width * self.channels
+	}
+
+	/// Returns the number of pixel bytes stored in `data`.
+
+	pub fun ByteLen(self) -> I64 {
+		self.data.Len()
+	}
+}
+
+/// Configuration options for JPEG encoding.
+pub struct EncodeOptions {
+	/// Encoding quality in `1..=100`.
+	pub quality: I32
+	/// Chrominance subsampling (`TJSAMP_*`, e.g. `TJSAMP_420`, `TJSAMP_444`, `TJSAMP_GRAY`).
+	pub subsampling: I32
+	/// Bitwise OR of `TJFLAG_*` flags (e.g. `0`, `TJFLAG_PROGRESSIVE`, `TJFLAG_ACCURATEDCT`).
+	pub flags: I32
+}
+
+def EncodeOptions {
+	/// Returns default encoding options (`quality = 85`, `subsampling = TJSAMP_420`, `flags = 0`).
+	pub fun Default() -> EncodeOptions {
+		EncodeOptions{ quality: DEFAULT_QUALITY; subsampling: TJSAMP_420; flags: 0 }
+	}
+
+	/// Returns encoding options with an explicit `quality` and `TJSAMP_420` subsampling.
+
+	pub fun WithQuality(quality: I32) -> EncodeOptions {
+		EncodeOptions{ quality: quality; subsampling: TJSAMP_420; flags: 0 }
+	}
+
+	/// Returns encoding options with explicit `quality` and `subsampling`.
+
+	pub fun WithSubsampling(quality: I32, subsampling: I32) -> EncodeOptions {
+		EncodeOptions{ quality: quality; subsampling: subsampling; flags: 0 }
+	}
+}
+
+// --- Pure Validation & Format Helpers ---
+
+/// Returns the number of bytes per pixel for a `TJPF_*` pixel format constant.
+pub fun PixelSize(pixelFormat: I32) -> I32 ! JpegError {
+	match pixelFormat {
+		0 => .Ok(3)
+		1 => .Ok(3)
+		2 => .Ok(4)
+		3 => .Ok(4)
+		4 => .Ok(4)
+		5 => .Ok(4)
+		6 => .Ok(1)
+		7 => .Ok(4)
+		8 => .Ok(4)
+		9 => .Ok(4)
+		10 => .Ok(4)
+		11 => .Ok(4)
+		_ => .Err(JpegError.New(ERR_INVALID_ARGUMENT, "unsupported TurboJPEG pixel format"))
+	}
+}
+
+/// Returns a human-readable name for a `TJPF_*` pixel format constant.
+pub fun PixelFormatName(pixelFormat: I32) -> String {
+	match pixelFormat {
+		0 => "RGB"
+		1 => "BGR"
+		2 => "RGBX"
+		3 => "BGRX"
+		4 => "XBGR"
+		5 => "XRGB"
+		6 => "GRAY"
+		7 => "RGBA"
+		8 => "BGRA"
+		9 => "ABGR"
+		10 => "ARGB"
+		11 => "CMYK"
+		_ => "UNKNOWN"
+	}
+}
+
+/// Returns a human-readable name for a `TJSAMP_*` chrominance subsampling constant.
+pub fun SubsamplingName(subsampling: I32) -> String {
+	match subsampling {
+		0 => "4:4:4"
+		1 => "4:2:2"
+		2 => "4:2:0"
+		3 => "GRAY"
+		4 => "4:4:0"
+		5 => "4:1:1"
+		6 => "4:4:1"
+		_ => "UNKNOWN"
+	}
+}
+
+/// Returns a human-readable name for a `TJCS_*` JPEG colorspace constant.
+pub fun ColorspaceName(colorspace: I32) -> String {
+	match colorspace {
+		0 => "RGB"
+		1 => "YCbCr"
+		2 => "GRAY"
+		3 => "CMYK"
+		4 => "YCCK"
+		_ => "UNKNOWN"
+	}
+}
+
+/// Returns `true` if `data` starts with the standard JPEG SOI marker (`FF D8 FF`).
+pub fun HasJpegMagic(data: List[U8]) -> Bool {
+	data.Len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
+}
+
+/// Validates JPEG image dimensions (`1..=65535`).
+pub fun ValidateDimensions(width: I32, height: I32) -> Unit ! JpegError {
+	if width <= 0 || height <= 0 {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "image width and height must be positive"))
+	}
+	if width > MAX_DIMENSION || height > MAX_DIMENSION {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "image dimensions exceed JPEG maximum of 65535"))
+	}
+	.Ok(.())
+}
+
+/// Validates a JPEG encoding quality value (`1..=100`).
+pub fun ValidateQuality(quality: I32) -> Unit ! JpegError {
+	if quality < MIN_QUALITY || quality > MAX_QUALITY {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "JPEG quality must be between 1 and 100"))
+	}
+	.Ok(.())
+}
+
+/// Validates a `TJSAMP_*` chrominance subsampling constant.
+pub fun ValidateSubsampling(subsampling: I32) -> Unit ! JpegError {
+	if subsampling < TJSAMP_444 || subsampling > TJSAMP_441 {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "invalid TurboJPEG subsampling mode"))
+	}
+	.Ok(.())
+}
+
+/// Validates pixel buffer dimensions, pitch, and byte length, returning the effective pitch.
+/// Pass `pitch == 0` to compute the tightly packed pitch (`width * PixelSize(pixelFormat)`).
+pub fun ValidatePixelBuffer(dataLen: I64, width: I32, height: I32, pitch: I32, pixelFormat: I32) -> I32 ! JpegError {
+	try ValidateDimensions(width, height)
+	let bpp = try PixelSize(pixelFormat)
+	let minPitch = width * bpp
+	var effectivePitch = pitch
+	if effectivePitch == 0 {
+		effectivePitch = minPitch
+	}
+	if effectivePitch < minPitch {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "pitch is smaller than width * bytesPerPixel"))
+	}
+	let required = effectivePitch as I64 * height as I64
+	if dataLen < required {
+		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "pixel buffer is smaller than pitch * height"))
+	}
+	.Ok(effectivePitch)
+}
+
+// --- Internal Helpers ---
+
+fun LoadJpegApi() -> ^Api ! JpegError {
+	match LoadApi("") {
+		.Ok(api) => .Ok(api)
+		.Err(e) => .Err(JpegError.FromLoadError(e))
+	}
+}
+
+fun LastTjError(api: ^Api, handle: tjhandle, errCode: I32, fallback: String) -> JpegError {
+	let tjCode = api.tjGetErrorCode(handle)
+	let msg = match api.tjGetErrorStr2(handle) {
+		.Some(p) => unsafe ffi.StringFromC(p)
+		.None => fallback
+	}
+	if msg == "" { return JpegError.FromTurboJpeg(errCode, tjCode, fallback) }
+	JpegError.FromTurboJpeg(errCode, tjCode, msg)
+}
+
+fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
+	let out: List[U8] = []
+	if count <= 0 { return out }
+	var i: I64 = 0
+	for i < count {
+		out.Push(unsafe ptr[i])
+		i += 1
+	}
+	out
+}
+
+fun EncodeWithHandle(api: ^Api, handle: tjhandle, pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+	let effectivePitch = try ValidatePixelBuffer(pixels.Len(), width, height, pitch, pixelFormat)
+	try ValidateQuality(options.quality)
+	try ValidateSubsampling(options.subsampling)
+
+	var jpegPtr: ?*U8 = .None
+	var jpegSize: ffi.CULong = 0
+	var rc: I32 = -1
+	fixed (pixels) {
+		rc = api.tjCompress2(handle, .Some(unsafe pixels.AsPtr()), width, effectivePitch, height, pixelFormat, .Some(unsafe &jpegPtr), .Some(unsafe &jpegSize), options.subsampling, options.quality, options.flags)
+	}
+	if rc != 0 {
+		if let .Some(ptr) = jpegPtr {
+			api.tjFree(.Some(ptr))
+		}
+		return .Err(LastTjError(api, handle, ERR_ENCODE_FAILED, "tjCompress2 failed"))
+	}
+	match jpegPtr {
+		.Some(ptr) => {
+			defer {
+				api.tjFree(.Some(ptr))
+			}
+			.Ok(CopyBytesFromPtr(ptr, jpegSize as I64))
+		}
+		.None => .Err(JpegError.New(ERR_ENCODE_FAILED, "tjCompress2 returned null output buffer"))
+	}
+}
+
+fun ReadHeaderWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8]) -> JpegHeader ! JpegError {
+	let dataLen = jpegData.Len()
+	if dataLen == 0 {
+		return .Err(JpegError.New(ERR_DECODE_HEADER_FAILED, "cannot inspect empty JPEG data"))
+	}
+	var width: I32 = 0
+	var height: I32 = 0
+	var subsamp: I32 = TJSAMP_UNKNOWN
+	var colorspace: I32 = 0
+	var rc: I32 = -1
+	fixed (jpegData) {
+		rc = api.tjDecompressHeader3(handle, .Some(unsafe jpegData.AsPtr()), dataLen as ffi.CULong, .Some(unsafe &width), .Some(unsafe &height), .Some(unsafe &subsamp), .Some(unsafe &colorspace))
+	}
+	if rc != 0 {
+		return .Err(LastTjError(api, handle, ERR_DECODE_HEADER_FAILED, "tjDecompressHeader3 failed"))
+	}
+	.Ok(JpegHeader{
+		width: width
+		height: height
+		subsampling: subsamp
+		colorspace: colorspace
+	})
+}
+
+fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelFormat: I32, flags: I32) -> DecodedImage ! JpegError {
+	let bpp = try PixelSize(pixelFormat)
+	let header = try ReadHeaderWithHandle(api, handle, jpegData)
+	let byteLen = header.PixelCount() * bpp as I64
+	if byteLen <= 0 {
+		return .Err(JpegError.New(ERR_DECODE_FAILED, "invalid decoded image size"))
+	}
+	let dstBuf = unsafe ffi.AllocBytes(byteLen)
+	defer {
+		unsafe ffi.Free(dstBuf)
+	}
+	let dstPtr = dstBuf as *U8
+	var rc: I32 = -1
+	fixed (jpegData) {
+		rc = api.tjDecompress2(handle, .Some(unsafe jpegData.AsPtr()), jpegData.Len() as ffi.CULong, .Some(dstPtr), header.width, 0, header.height, pixelFormat, flags)
+	}
+	if rc != 0 {
+		return .Err(LastTjError(api, handle, ERR_DECODE_FAILED, "tjDecompress2 failed"))
+	}
+	let pixels = CopyBytesFromPtr(dstPtr, byteLen)
+	.Ok(DecodedImage{
+		width: header.width
+		height: header.height
+		pixelFormat: pixelFormat
+		channels: bpp
+		data: pixels
+	})
+}
+
+// --- Reusable Encoder Context ---
+
+struct EncoderState {
+	api: ^Api
+	handle: tjhandle
+}
+
+/// Reusable TurboJPEG compression context (`tjInitCompress` / `tjDestroy`).
+///
+/// Always release with `defer { _ = enc.Close() }` when finished.
+pub struct Encoder {
+	state: ^EncoderState
+}
+
+def Encoder {
+	/// Allocates a new TurboJPEG `Encoder`.
+	pub fun New() -> Encoder ! JpegError {
+		let api = try LoadJpegApi()
+		let handle = api.tjInitCompress()
+		match handle {
+			.Some(_) => .Ok(Encoder{ state: box EncoderState{ api: api; handle: handle } })
+			.None => .Err(JpegError.New(ERR_INIT_FAILED, "tjInitCompress returned null"))
+		}
+	}
+
+	/// Returns `true` if this `Encoder` has already been closed.
+
+	pub fun IsClosed(self) -> Bool {
+		match self.state.handle {
+			.Some(_) => false
+			.None => true
+		}
+	}
+
+	/// Encodes raw pixel bytes into a JPEG bitstream using this reusable encoder.
+
+	pub fun Encode(self, pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+		match self.state.handle {
+			.Some(_) => EncodeWithHandle(self.state.api, self.state.handle, pixels, width, height, pitch, pixelFormat, options)
+			.None => .Err(JpegError.New(ERR_CONTEXT_CLOSED, "cannot encode with a closed Encoder"))
+		}
+	}
+
+	/// Releases the underlying TurboJPEG handle. Safe to call multiple times.
+
+	pub fun Close(self) -> Unit ! JpegError {
+		match self.state.handle {
+			.Some(_) => {
+				let rc = self.state.api.tjDestroy(self.state.handle)
+				self.state.handle = .None
+				if rc != 0 {
+					return .Err(JpegError.FromTurboJpeg(ERR_ENCODE_FAILED, rc, "tjDestroy failed"))
+				}
+				.Ok(.())
+			}
+			.None => .Ok(.())
+		}
+	}
+
+	/// Alias for `Close()`.
+
+	pub fun Free(self) -> Unit ! JpegError {
+		self.Close()
+	}
+}
+
+// --- Reusable Decoder Context ---
+
+struct DecoderState {
+	api: ^Api
+	handle: tjhandle
+}
+
+/// Reusable TurboJPEG decompression context (`tjInitDecompress` / `tjDestroy`).
+///
+/// Always release with `defer { _ = dec.Close() }` when finished.
+pub struct Decoder {
+	state: ^DecoderState
+}
+
+def Decoder {
+	/// Allocates a new TurboJPEG `Decoder`.
+	pub fun New() -> Decoder ! JpegError {
+		let api = try LoadJpegApi()
+		let handle = api.tjInitDecompress()
+		match handle {
+			.Some(_) => .Ok(Decoder{ state: box DecoderState{ api: api; handle: handle } })
+			.None => .Err(JpegError.New(ERR_INIT_FAILED, "tjInitDecompress returned null"))
+		}
+	}
+
+	/// Returns `true` if this `Decoder` has already been closed.
+
+	pub fun IsClosed(self) -> Bool {
+		match self.state.handle {
+			.Some(_) => false
+			.None => true
+		}
+	}
+
+	/// Reads the JPEG header using this reusable decoder.
+
+	pub fun ReadHeader(self, jpegData: List[U8]) -> JpegHeader ! JpegError {
+		match self.state.handle {
+			.Some(_) => ReadHeaderWithHandle(self.state.api, self.state.handle, jpegData)
+			.None => .Err(JpegError.New(ERR_CONTEXT_CLOSED, "cannot inspect header with a closed Decoder"))
+		}
+	}
+
+	/// Decodes a JPEG bitstream into `pixelFormat` using this reusable decoder.
+
+	pub fun Decode(self, jpegData: List[U8], pixelFormat: I32, flags: I32) -> DecodedImage ! JpegError {
+		match self.state.handle {
+			.Some(_) => DecodeWithHandle(self.state.api, self.state.handle, jpegData, pixelFormat, flags)
+			.None => .Err(JpegError.New(ERR_CONTEXT_CLOSED, "cannot decode with a closed Decoder"))
+		}
+	}
+
+	/// Releases the underlying TurboJPEG handle. Safe to call multiple times.
+
+	pub fun Close(self) -> Unit ! JpegError {
+		match self.state.handle {
+			.Some(_) => {
+				let rc = self.state.api.tjDestroy(self.state.handle)
+				self.state.handle = .None
+				if rc != 0 {
+					return .Err(JpegError.FromTurboJpeg(ERR_DECODE_FAILED, rc, "tjDestroy failed"))
+				}
+				.Ok(.())
+			}
+			.None => .Ok(.())
+		}
+	}
+
+	/// Alias for `Close()`.
+
+	pub fun Free(self) -> Unit ! JpegError {
+		self.Close()
+	}
+}
+
+// --- One-Shot Convenience Functions ---
+
+/// Reads the JPEG header (dimensions, subsampling, colorspace) without decoding pixels.
+pub fun ReadHeader(jpegData: List[U8]) -> JpegHeader ! JpegError {
+	if jpegData.Len() == 0 {
+		return .Err(JpegError.New(ERR_DECODE_HEADER_FAILED, "cannot inspect empty JPEG data"))
+	}
+	let dec = try Decoder.New()
+	defer {
+		_ = dec.Close()
+	}
+	dec.ReadHeader(jpegData)
+}
+
+/// Decodes a JPEG image into the requested `TJPF_*` `pixelFormat`.
+pub fun Decode(jpegData: List[U8], pixelFormat: I32) -> DecodedImage ! JpegError {
+	_ = try PixelSize(pixelFormat)
+	if jpegData.Len() == 0 {
+		return .Err(JpegError.New(ERR_DECODE_HEADER_FAILED, "cannot decode empty JPEG data"))
+	}
+	let dec = try Decoder.New()
+	defer {
+		_ = dec.Close()
+	}
+	dec.Decode(jpegData, pixelFormat, 0)
+}
+
+/// Decodes a JPEG image into tightly packed RGB (`TJPF_RGB`, 3 bytes/pixel).
+pub fun DecodeRgb(jpegData: List[U8]) -> DecodedImage ! JpegError {
+	Decode(jpegData, TJPF_RGB)
+}
+
+/// Decodes a JPEG image into tightly packed RGBA (`TJPF_RGBA`, 4 bytes/pixel).
+pub fun DecodeRgba(jpegData: List[U8]) -> DecodedImage ! JpegError {
+	Decode(jpegData, TJPF_RGBA)
+}
+
+/// Decodes a JPEG image into tightly packed 8-bit grayscale (`TJPF_GRAY`, 1 byte/pixel).
+pub fun DecodeGray(jpegData: List[U8]) -> DecodedImage ! JpegError {
+	Decode(jpegData, TJPF_GRAY)
+}
+
+/// Encodes tightly packed pixels in `pixelFormat` into a JPEG bitstream using `options`.
+pub fun Encode(pixels: List[U8], width: I32, height: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+	EncodeWithPitch(pixels, width, height, 0, pixelFormat, options)
+}
+
+/// Encodes pixels with an explicit row `pitch` into a JPEG bitstream using `options`.
+pub fun EncodeWithPitch(pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+	_ = try ValidatePixelBuffer(pixels.Len(), width, height, pitch, pixelFormat)
+	try ValidateQuality(options.quality)
+	try ValidateSubsampling(options.subsampling)
+	let enc = try Encoder.New()
+	defer {
+		_ = enc.Close()
+	}
+	enc.Encode(pixels, width, height, pitch, pixelFormat, options)
+}
+
+/// Encodes tightly packed RGB pixels into a JPEG image with `quality` in `1..=100` (`4:2:0` subsampling).
+pub fun EncodeRgb(rgb: List[U8], width: I32, height: I32, quality: I32) -> List[U8] ! JpegError {
+	Encode(rgb, width, height, TJPF_RGB, EncodeOptions.WithQuality(quality))
+}
+
+/// Encodes tightly packed RGBA pixels into a JPEG image with `quality` in `1..=100` (`4:2:0` subsampling, alpha ignored).
+pub fun EncodeRgba(rgba: List[U8], width: I32, height: I32, quality: I32) -> List[U8] ! JpegError {
+	Encode(rgba, width, height, TJPF_RGBA, EncodeOptions.WithQuality(quality))
+}
+
+/// Encodes tightly packed 8-bit grayscale pixels into a grayscale JPEG image with `quality` in `1..=100`.
+pub fun EncodeGray(gray: List[U8], width: I32, height: I32, quality: I32) -> List[U8] ! JpegError {
+	Encode(gray, width, height, TJPF_GRAY, EncodeOptions.WithSubsampling(quality, TJSAMP_GRAY))
+}
