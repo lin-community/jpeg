@@ -160,6 +160,11 @@ fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
 	t.Equal(linux[0], "libturbojpeg.so.0")
 	t.Equal(linux[1], "libturbojpeg.so")
 
+	// A non-empty override path is exact and never falls back to env/default candidates.
+	let exact = CandidateLibraryPaths("/custom/libturbojpeg.dylib")
+	t.Equal(exact.Len(), 1)
+	t.Equal(exact[0], "/custom/libturbojpeg.dylib")
+
 	// IsAvailable() must never panic even when libturbojpeg is not installed.
 	let avail = IsAvailable()
 	if avail {
@@ -413,5 +418,211 @@ fun TestLoadLibraryFromMissingPathFailsCleanly(t: ^testing.Test) {
 	match LoadLibraryFrom("__lin_jpeg_missing_library__.dylib") {
 		.Ok(_) => t.Fail("expected LoadLibraryFrom to fail")
 		.Err(e) => t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+	}
+}
+
+fun HostSystemLibraryPath() -> String {
+	if HostOsName() == "windows" {
+		"kernel32.dll"
+	} else if HostOsName() == "macos" {
+		"/usr/lib/libSystem.B.dylib"
+	} else {
+		"libc.so.6"
+	}
+}
+
+@Test
+fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
+	let missing = "__lin_jpeg_missing_library__.dylib"
+	let defaultFirst = CandidateLibraryPaths("")[0]
+	match LoadLibraryFrom(missing) {
+		.Ok(_) => {
+			t.Fail("expected missing explicit path to fail")
+			return
+		}
+		.Err(e) => {
+			t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+			// Only the explicit path is tried; no env/default fallback candidates.
+			t.Assert(e.message.Contains("(tried: " + missing + ")"))
+			t.Assert(!e.message.Contains(defaultFirst))
+		}
+	}
+	if !IsAvailable() {
+		t.Equal(LoadedLibraryPath(), "")
+		return
+	}
+	let beforePath = LoadedLibraryPath()
+	let beforeApi = match LoadApi("") {
+		.Ok(api) => api
+		.Err(e) => {
+			t.Fail("initial LoadApi failed: " + e.ToString())
+			return
+		}
+	}
+	let beforeHandle = beforeApi.Handle() as USize as I64
+
+	// Failed explicit nonexistent path preserves prior API/handle/path.
+	match LoadLibraryFrom(missing) {
+		.Ok(_) => {
+			t.Fail("expected missing explicit path to fail")
+			return
+		}
+		.Err(e) => t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+	}
+	t.Equal(LoadedLibraryPath(), beforePath)
+	match LoadApi("") {
+		.Ok(api) => t.Equal(api.Handle() as USize as I64, beforeHandle)
+		.Err(e) => t.Fail("cached API lost after failed LoadLibraryFrom: " + e.ToString())
+	}
+	match LoadApi(missing) {
+		.Ok(_) => {
+			t.Fail("expected missing explicit LoadApi to fail")
+			return
+		}
+		.Err(e) => t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+	}
+	t.Equal(LoadedLibraryPath(), beforePath)
+	match LoadApi("") {
+		.Ok(api) => t.Equal(api.Handle() as USize as I64, beforeHandle)
+		.Err(e) => t.Fail("cached API lost after failed LoadApi: " + e.ToString())
+	}
+
+	// A real shared library missing TurboJPEG symbols is closed and never published.
+	match LoadLibraryFrom(HostSystemLibraryPath()) {
+		.Ok(_) => {
+			t.Fail("expected symbol-miss explicit path to fail")
+			return
+		}
+		.Err(e) => {
+			t.Assert(e.code == ERR_SYMBOL_NOT_FOUND || e.code == ERR_LIBRARY_NOT_FOUND)
+			if e.code == ERR_SYMBOL_NOT_FOUND {
+				t.Assert(e.message.Contains("missing symbol"))
+			}
+		}
+	}
+	t.Equal(LoadedLibraryPath(), beforePath)
+	match LoadApi("") {
+		.Ok(api) => t.Equal(api.Handle() as USize as I64, beforeHandle)
+		.Err(e) => t.Fail("cached API lost after symbol-miss load: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLoadLibraryFromEmptyPathRetainsOldApi(t: ^testing.Test) {
+	if !IsAvailable() { return }
+	let beforePath = LoadedLibraryPath()
+	let beforeApi = match LoadApi("") {
+		.Ok(api) => api
+		.Err(e) => {
+			t.Fail("LoadApi before reload failed: " + e.ToString())
+			return
+		}
+	}
+	match LoadLibraryFrom("") {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("LoadLibraryFrom(\"\") failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(LoadedLibraryPath(), beforePath)
+	// The retired handle stays mapped until process exit: old API remains callable after swap.
+	t.Assert(beforeApi.TJBUFSIZE(16, 16) as I64 > 0)
+	match LoadApi("") {
+		.Ok(api) => t.Assert(api.LibraryPath().Len() > 0)
+		.Err(e) => t.Fail("LoadApi after LoadLibraryFrom failed: " + e.ToString())
+	}
+}
+
+fun LoaderMixedWorker(lane: I64, available: Bool, missing: String, iters: I64) -> I64 {
+	var ok: I64 = 1
+	var j: I64 = 0
+	for j < iters {
+		if lane == 0 {
+			match LoadLibraryFrom(missing) {
+				.Ok(_) => {
+					ok = 0
+				}
+				.Err(e) => {
+					if e.code != ERR_LIBRARY_NOT_FOUND {
+						ok = 0
+					}
+				}
+			}
+		} else if lane == 1 {
+			match LoadApi("") {
+				.Ok(api) => {
+					if api.LibraryPath().Len() == 0 {
+						ok = 0
+					}
+				}
+				.Err(e) => {
+					if available {
+						ok = 0
+					} else if e.code != ERR_LIBRARY_NOT_FOUND && e.code != ERR_SYMBOL_NOT_FOUND {
+						ok = 0
+					}
+				}
+			}
+		} else if lane == 2 {
+			let avail = IsAvailable()
+			let path = LoadedLibraryPath()
+			if avail && path.Len() == 0 {
+				ok = 0
+			}
+			if !avail && path.Len() != 0 {
+				ok = 0
+			}
+		} else if lane == 3 {
+			match LoadLibraryFrom("") {
+				.Ok(_) => {
+					if LoadedLibraryPath().Len() == 0 {
+						ok = 0
+					}
+				}
+				.Err(e) => {
+					if available {
+						ok = 0
+					} else if e.code != ERR_LIBRARY_NOT_FOUND && e.code != ERR_SYMBOL_NOT_FOUND {
+						ok = 0
+					}
+				}
+			}
+		} else {
+			match LoadApi(missing) {
+				.Ok(_) => {
+					ok = 0
+				}
+				.Err(e) => {
+					if e.code != ERR_LIBRARY_NOT_FOUND {
+						ok = 0
+					}
+				}
+			}
+		}
+		j += 1
+	}
+	ok
+}
+
+@Test
+fun TestConcurrentLoaderMixedCalls(t: ^testing.Test) {
+	let available = IsAvailable()
+	let missing = "__lin_jpeg_missing_concurrent_path__.dylib"
+	let tasks: List[Task[I64]] = []
+	var i: I64 = 0
+	for i < 5 {
+		let id = i
+		tasks.Push(spawn { LoaderMixedWorker(id % 5, available, missing, 8) })
+		i += 1
+	}
+	for tk in tasks {
+		t.Equal(tk.Join(), 1)
+	}
+	if available {
+		t.Assert(IsAvailable())
+		t.Assert(LoadedLibraryPath().Len() > 0)
+	} else {
+		t.Equal(LoadedLibraryPath(), "")
 	}
 }
