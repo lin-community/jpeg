@@ -79,7 +79,7 @@ Add to `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/jpeg" = "0.1.1"
+"lin-community/jpeg" = "0.1.2"
 ```
 
 Example:
