@@ -25,6 +25,7 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	t.Equal(ErrorCodeName(ERR_DECODE_FAILED), "ERR_DECODE_FAILED")
 	t.Equal(ErrorCodeName(ERR_ENCODE_FAILED), "ERR_ENCODE_FAILED")
 	t.Equal(ErrorCodeName(ERR_ALLOCATION_FAILED), "ERR_ALLOCATION_FAILED")
+	t.Equal(ErrorCodeName(ERR_DECODE_LIMIT_EXCEEDED), "ERR_DECODE_LIMIT_EXCEEDED")
 	t.Equal(ErrorCodeName(-999), "ERR_UNKNOWN")
 
 	let missing = JpegError.FromLoadError(LoadError.New(ERR_LIBRARY_NOT_FOUND, "missing libturbojpeg"))
@@ -44,6 +45,10 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	t.Equal(native.code, ERR_DECODE_FAILED)
 	t.Equal(native.tjCode, TJERR_FATAL)
 	t.Assert(native.ToString().Contains("Not a JPEG file"))
+
+	let limit = JpegError.New(ERR_DECODE_LIMIT_EXCEEDED, "too large")
+	t.Assert(limit.IsLimitExceeded())
+	t.Assert(!limit.IsInvalidArgument())
 }
 
 @Test
@@ -169,6 +174,266 @@ fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
 	let avail = IsAvailable()
 	if avail {
 		t.Assert(LoadedLibraryPath().Len() > 0)
+	}
+}
+
+// --- Decode Budget & Adversarial Header Tests (offline) ---
+
+/// Builds a minimal SOI + SOF0 header carrying the requested dimensions for offline validation tests.
+fun MakeSofHeader(width: I32, height: I32) -> List[U8] {
+	let out: List[U8] = []
+	out.Push(0xFFu8)
+	out.Push(0xD8u8)
+	out.Push(0xFFu8)
+	out.Push(0xC0u8)
+	out.Push(0x00u8)
+	out.Push(0x0Bu8)
+	out.Push(0x08u8)
+	out.Push((height >> 8 & 0xFF) as U8)
+	out.Push((height & 0xFF) as U8)
+	out.Push((width >> 8 & 0xFF) as U8)
+	out.Push((width & 0xFF) as U8)
+	out.Push(0x01u8)
+	out.Push(0x01u8)
+	out.Push(0x11u8)
+	out.Push(0x00u8)
+	out
+}
+
+@Test
+fun TestDecodeLimitDefaultsAndLegacyLiterals(t: ^testing.Test) {
+	let defaults = DecodeLimits.Default()
+	t.Equal(defaults.maxDimension, 16384)
+	t.Equal(defaults.maxPixels, 67_108_864)
+	t.Equal(defaults.maxBytes, 268_435_456)
+	let literalDefaults = DecodeLimits{}
+	t.Equal(literalDefaults.maxDimension, DEFAULT_MAX_DECODE_DIMENSION)
+	t.Equal(literalDefaults.maxPixels, DEFAULT_MAX_DECODE_PIXELS)
+	t.Equal(literalDefaults.maxBytes, DEFAULT_MAX_DECODE_BYTES)
+	let custom = DecodeLimits{ maxDimension: 16; maxPixels: 256; maxBytes: 1024 }
+	t.Equal(custom.maxDimension, 16)
+	t.Equal(custom.maxPixels, 256)
+	t.Equal(custom.maxBytes, 1024)
+
+	// Existing public struct literals remain source-compatible (no appended required fields).
+	let header = JpegHeader{
+		width: 8
+		height: 6
+		subsampling: TJSAMP_420
+		colorspace: TJCS_YCbCr
+	}
+	t.Equal(header.width, 8)
+	let opts = EncodeOptions{ quality: 85; subsampling: TJSAMP_420; flags: 0 }
+	t.Equal(opts.quality, 85)
+	let emptyPixels: List[U8] = []
+	let decoded = DecodedImage{
+		width: 0
+		height: 0
+		pixelFormat: TJPF_RGB
+		channels: 3
+		data: emptyPixels
+	}
+	t.Equal(decoded.channels, 3)
+	let legacyError = JpegError{ code: ERR_INVALID_ARGUMENT; tjCode: 0; message: "legacy" }
+	t.Assert(legacyError.IsInvalidArgument())
+	let legacyLoadError = LoadError{ code: ERR_LIBRARY_NOT_FOUND; message: "legacy" }
+	t.Assert(legacyLoadError.ToString() == "legacy")
+}
+
+@Test
+fun TestDecodeLimitRejectsInvalidConfig(t: ^testing.Test) {
+	let cases: List[DecodeLimits] = [DecodeLimits{ maxDimension: 0; maxPixels: 100; maxBytes: 100 }, DecodeLimits{ maxDimension: -1; maxPixels: 100; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: 0; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: -5; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: 0 }, DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: -1 }]
+	var i: I64 = 0
+	for i < cases.Len() {
+		match ValidateDecodeLimits(cases[i]) {
+			.Ok(_) => t.Fail("expected invalid DecodeLimits to be rejected")
+			.Err(e) => t.Assert(e.code == ERR_INVALID_ARGUMENT)
+		}
+		match DecodeWithLimits(MakeSofHeader(8, 8), TJPF_RGB, cases[i]) {
+			.Ok(_) => t.Fail("expected DecodeWithLimits to reject invalid limits")
+			.Err(e) => t.Assert(e.code == ERR_INVALID_ARGUMENT)
+		}
+		match ReadHeaderWithLimits(MakeSofHeader(8, 8), cases[i]) {
+			.Ok(_) => t.Fail("expected ReadHeaderWithLimits to reject invalid limits")
+			.Err(e) => t.Assert(e.code == ERR_INVALID_ARGUMENT)
+		}
+		i += 1
+	}
+	match ValidateDecodeLimits(DecodeLimits.Default()) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("default DecodeLimits should validate: " + e.ToString())
+	}
+	// maxBytes <= 0 must be rejected before any native decode call.
+	let badBytes = DecodeLimits{ maxDimension: 16; maxPixels: 256; maxBytes: 0 }
+	match DecodeRgbWithLimits(MakeSofHeader(8, 8), badBytes) {
+		.Ok(_) => t.Fail("expected maxBytes == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+}
+
+@Test
+fun TestDecodeRejectsOversizedHeadersBeforeNativeCall(t: ^testing.Test) {
+	// 60000x60000 is within JPEG's 16-bit SOF range but exceeds the default 16384 axis budget.
+	let huge = MakeSofHeader(60000, 60000)
+	match ProbeJpegDimensions(huge) {
+		.Ok(dims) => {
+			t.Equal(dims.width, 60000)
+			t.Equal(dims.height, 60000)
+		}
+		.Err(e) => t.Fail("ProbeJpegDimensions(huge) failed: " + e.ToString())
+	}
+	match ValidateDecodeDimensions(60000, 60000, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected oversized dimensions to be rejected")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	// Rejected before loading/calling libturbojpeg (works even when the native library is absent).
+	match DecodeRgb(huge) {
+		.Ok(_) => t.Fail("expected DecodeRgb to reject oversized header before C decode")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ReadHeader(huge) {
+		.Ok(_) => t.Fail("expected ReadHeader to reject oversized header before C decode")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// Multiplication-overflow boundary: 65535 * 65535 = 4_294_836_225 (would wrap I32).
+	let maxEdge = MakeSofHeader(65535, 65535)
+	let justUnderPixels = DecodeLimits{
+		maxDimension: 65535
+		maxPixels: 4_294_836_224
+		maxBytes: 9_000_000_000
+	}
+	match ValidateDecodeDimensions(65535, 65535, justUnderPixels) {
+		.Ok(_) => t.Fail("expected pixel budget overflow boundary to be rejected")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	let exactPixels = DecodeLimits{
+		maxDimension: 65535
+		maxPixels: 4_294_836_225
+		maxBytes: 4_294_836_225
+	}
+	match ValidateDecodeByteBudget(65535, 65535, 1, exactPixels) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("exact pixel budget should pass: " + e.ToString())
+	}
+	let tightBytes = DecodeLimits{
+		maxDimension: 65535
+		maxPixels: 4_294_836_225
+		maxBytes: 4_294_836_224
+	}
+	match ValidateDecodeByteBudget(65535, 65535, 1, tightBytes) {
+		.Ok(_) => t.Fail("expected byte budget below pixel count to be rejected")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ProbeJpegDimensions(maxEdge) {
+		.Ok(dims) => t.Equal(dims.width, 65535)
+		.Err(e) => t.Fail("ProbeJpegDimensions(maxEdge) failed: " + e.ToString())
+	}
+
+	// Custom small limit (maxDimension: 16) takes effect before native calls.
+	let small = DecodeLimits{ maxDimension: 16; maxPixels: 256; maxBytes: 1024 }
+	match ValidateDecodeDimensions(16, 16, small) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("16x16 should fit custom limit: " + e.ToString())
+	}
+	match ValidateDecodeByteBudget(16, 16, 4, small) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("16x16 RGBA should fit custom limit: " + e.ToString())
+	}
+	match ValidateDecodeByteBudget(16, 16, 4, DecodeLimits{ maxDimension: 16; maxPixels: 256; maxBytes: 1023 }) {
+		.Ok(_) => t.Fail("expected custom byte budget rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match DecodeRgbWithLimits(MakeSofHeader(32, 32), small) {
+		.Ok(_) => t.Fail("expected custom maxDimension=16 to reject 32x32 before C decode")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ReadHeaderWithLimits(MakeSofHeader(32, 32), small) {
+		.Ok(_) => t.Fail("expected ReadHeaderWithLimits to reject 32x32 over maxDimension=16")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	// Default pixel cap is 67_108_864 (RGBA = 256 MiB): 8192x8192 fits exactly; 16384x4097 exceeds.
+	match ValidateDecodeByteBudget(8192, 8192, 4, DecodeLimits.Default()) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("default 8192x8192 RGBA budget should pass: " + e.ToString())
+	}
+	match ValidateDecodeByteBudget(16384, 4096, 4, DecodeLimits.Default()) {
+		.Ok(_) => t.Assert(true)
+		.Err(e) => t.Fail("default 16384x4096 RGBA budget should pass: " + e.ToString())
+	}
+	match ValidateDecodeDimensions(16384, 4097, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected 16384x4097 to exceed default pixel budget")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ValidateDecodeByteBudget(16385, 1, 4, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected 16385 axis to exceed default dimension budget")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+}
+
+@Test
+fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
+	let empty: List[U8] = []
+	match ProbeJpegDimensions(empty) {
+		.Ok(_) => t.Fail("expected empty input to be rejected")
+		.Err(e) => t.Assert(e.code == ERR_DECODE_HEADER_FAILED)
+	}
+	match DecodeWithLimits(empty, TJPF_RGB, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected empty DecodeWithLimits to be rejected")
+		.Err(e) => t.Assert(e.code == ERR_DECODE_HEADER_FAILED)
+	}
+	match ReadHeaderWithLimits(empty, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected empty ReadHeaderWithLimits to be rejected")
+		.Err(e) => t.Assert(e.code == ERR_DECODE_HEADER_FAILED)
+	}
+
+	let badInputs: List[List[U8]] = []
+	let oneByte: List[U8] = [0xFFu8]
+	badInputs.Push(oneByte)
+	let badSoi: List[U8] = [0xFFu8, 0xD9u8]
+	badInputs.Push(badSoi)
+	let onlySoi: List[U8] = [0xFFu8, 0xD8u8]
+	badInputs.Push(onlySoi)
+	let truncatedMarker: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8]
+	badInputs.Push(truncatedMarker)
+	let truncatedAppLen: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8]
+	badInputs.Push(truncatedAppLen)
+	let truncatedAppPayload: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8, 0x4Au8, 0x46u8]
+	badInputs.Push(truncatedAppPayload)
+	let sosBeforeSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xDAu8, 0x00u8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8]
+	badInputs.Push(sosBeforeSof)
+	let truncatedSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x07u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8, 0x01u8]
+	badInputs.Push(truncatedSof)
+	let zeroComponents: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x08u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8]
+	badInputs.Push(zeroComponents)
+	let zeroDim: List[U8] = MakeSofHeader(0, 8)
+	let eoiBeforeSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8]
+	badInputs.Push(eoiBeforeSof)
+
+	var i: I64 = 0
+	for i < badInputs.Len() {
+		match ProbeJpegDimensions(badInputs[i]) {
+			.Ok(_) => t.Fail("expected malformed JPEG to be rejected")
+			.Err(e) => t.Assert(e.code == ERR_DECODE_HEADER_FAILED)
+		}
+		match DecodeRgb(badInputs[i]) {
+			.Ok(_) => t.Fail("expected DecodeRgb to reject malformed JPEG")
+			.Err(e) => t.Assert(e.code == ERR_DECODE_HEADER_FAILED || e.code == ERR_DECODE_LIMIT_EXCEEDED)
+		}
+		i += 1
+	}
+
+	// Zero dimensions are parsed but rejected by dimension validation before native decode.
+	match ProbeJpegDimensions(zeroDim) {
+		.Ok(dims) => {
+			t.Equal(dims.width, 0)
+			t.Equal(dims.height, 8)
+		}
+		.Err(e) => t.Fail("zeroDim probe failed: " + e.ToString())
+	}
+	match ValidateDecodeDimensions(0, 8, DecodeLimits.Default()) {
+		.Ok(_) => t.Fail("expected zero width to be rejected")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
 	}
 }
 
@@ -313,6 +578,39 @@ fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
 	match dec.ReadHeader(encBytes) {
 		.Ok(_) => t.Fail("expected ERR_CONTEXT_CLOSED on closed Decoder")
 		.Err(err) => t.Assert(err.IsContextClosed())
+	}
+}
+
+@Test
+fun TestDecodeWithLimitsNativePath(t: ^testing.Test) {
+	if !IsAvailable() { return }
+	let rgb = MakeTestRgb(16, 12)
+	let jpegBytes = match EncodeRgb(rgb, 16, 12, 85) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeRgb failed: " + e.ToString())
+			return
+		}
+	}
+	let tooSmall = DecodeLimits{ maxDimension: 8; maxPixels: 256; maxBytes: 1024 }
+	match DecodeRgbWithLimits(jpegBytes, tooSmall) {
+		.Ok(_) => t.Fail("expected custom maxDimension=8 to reject 16x12 image")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	let exact = DecodeLimits{ maxDimension: 16; maxPixels: 192; maxBytes: 576 }
+	match DecodeRgbWithLimits(jpegBytes, exact) {
+		.Ok(img) => {
+			t.Equal(img.width, 16)
+			t.Equal(img.height, 12)
+			t.Equal(img.ByteLen(), 576)
+		}
+		.Err(e) => t.Fail("DecodeRgbWithLimits(exact) failed: " + e.ToString())
+	}
+	// Header-valid but scan-corrupt JPEG must be rejected by the native decoder.
+	let corrupt = MakeSofHeader(8, 8)
+	match DecodeRgb(corrupt) {
+		.Ok(_) => t.Fail("expected malformed JPEG body rejection")
+		.Err(_) => t.Assert(true)
 	}
 }
 

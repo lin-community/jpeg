@@ -9,6 +9,8 @@ pub const ERR_DECODE_HEADER_FAILED: I32 = -6
 pub const ERR_DECODE_FAILED: I32 = -7
 pub const ERR_ENCODE_FAILED: I32 = -8
 pub const ERR_ALLOCATION_FAILED: I32 = -9
+/// Returned when header dimensions or decoded byte size exceed the configured decode budget.
+pub const ERR_DECODE_LIMIT_EXCEEDED: I32 = -10
 
 /// Returns a human-readable symbolic name for a `jpeg` error code.
 pub fun ErrorCodeName(code: I32) -> String {
@@ -22,6 +24,7 @@ pub fun ErrorCodeName(code: I32) -> String {
 		-7 => "ERR_DECODE_FAILED"
 		-8 => "ERR_ENCODE_FAILED"
 		-9 => "ERR_ALLOCATION_FAILED"
+		-10 => "ERR_DECODE_LIMIT_EXCEEDED"
 		_ => "ERR_UNKNOWN"
 	}
 }
@@ -67,6 +70,12 @@ def JpegError {
 
 	pub fun IsInvalidArgument(self) -> Bool {
 		self.code == ERR_INVALID_ARGUMENT
+	}
+
+	/// Returns `true` if the error was caused by a configured decode limit.
+
+	pub fun IsLimitExceeded(self) -> Bool {
+		self.code == ERR_DECODE_LIMIT_EXCEEDED
 	}
 
 	/// Formats the error as a readable diagnostic string.
