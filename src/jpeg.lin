@@ -1,6 +1,8 @@
 //! Idiomatic high-level Lin wrappers for `libjpeg-turbo` (TurboJPEG API) built on `src/raw.lin`.
 
-import std.ffi
+import core.ffi
+import std.alloc
+import std.ffi as sffi
 
 /// Default JPEG encoding quality (`1..=100`).
 pub const DEFAULT_QUALITY: I32 = 85
@@ -230,7 +232,7 @@ fun LoadJpegApi() -> ^Api ! JpegError {
 fun LastTjError(api: ^Api, handle: tjhandle, errCode: I32, fallback: String) -> JpegError {
 	let tjCode = api.tjGetErrorCode(handle)
 	let msg = match api.tjGetErrorStr2(handle) {
-		.Some(p) => unsafe ffi.StringFromC(p)
+		.Some(p) => unsafe sffi.StringFromC(p)
 		.None => fallback
 	}
 	if msg == "" { return JpegError.FromTurboJpeg(errCode, tjCode, fallback) }
@@ -307,11 +309,11 @@ fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelForma
 	if byteLen <= 0 {
 		return .Err(JpegError.New(ERR_DECODE_FAILED, "invalid decoded image size"))
 	}
-	let dstBuf = unsafe ffi.AllocBytes(byteLen)
+	let dstBuf = unsafe alloc.Alloc[U8](byteLen)
 	defer {
-		unsafe ffi.Free(dstBuf)
+		unsafe alloc.Free(dstBuf)
 	}
-	let dstPtr = dstBuf as *U8
+	let dstPtr = dstBuf
 	var rc: I32 = -1
 	fixed (jpegData) {
 		rc = api.tjDecompress2(handle, .Some(unsafe jpegData.AsPtr()), jpegData.Len() as ffi.CULong, .Some(dstPtr), header.width, 0, header.height, pixelFormat, flags)
