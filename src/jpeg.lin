@@ -367,6 +367,7 @@ fun LoadJpegApi() -> ^Api ! JpegError {
 fun LastTjError(api: ^Api, handle: tjhandle, errCode: I32, fallback: String) -> JpegError {
 	let tjCode = api.tjGetErrorCode(handle)
 	let msg = match api.tjGetErrorStr2(handle) {
+		// SAFETY: pointer is a non-null NUL-terminated C string returned by the native library for this scope.
 		.Some(p) => unsafe sffi.StringFromC(p)
 		.None => fallback
 	}
@@ -382,6 +383,7 @@ fun NewByteList(count: I64) -> List[U8] {
 		return empty
 	}
 	var buf = List[U8].WithCapacity(count)
+	// SAFETY: WithCapacity(count) reserves backing storage; caller initializes all count bytes before read.
 	unsafe {
 		buf.SetLen(count)
 	}
@@ -398,6 +400,7 @@ fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
 	var out = NewByteList(count)
 	let slice = out[0..count]
 	fixed (slice) {
+		// SAFETY: slice is pinned by fixed with length count, and ptr points to at least count readable native bytes.
 		unsafe {
 			mem.Copy(slice.AsPtr(), ptr, count)
 		}
@@ -414,6 +417,7 @@ fun EncodeWithHandle(api: ^Api, handle: tjhandle, pixels: List[U8], width: I32, 
 	var jpegSize: ffi.CULong = 0
 	var rc: I32 = -1
 	fixed (pixels) {
+		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
 		rc = api.tjCompress2(handle, .Some(unsafe pixels.AsPtr()), width, effectivePitch, height, pixelFormat, .Some(unsafe &jpegPtr), .Some(unsafe &jpegSize), options.subsampling, options.quality, options.flags)
 	}
 	if rc != 0 {
@@ -444,6 +448,7 @@ fun ReadHeaderWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], limits
 	var colorspace: I32 = 0
 	var rc: I32 = -1
 	fixed (jpegData) {
+		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
 		rc = api.tjDecompressHeader3(handle, .Some(unsafe jpegData.AsPtr()), dataLen as ffi.CULong, .Some(unsafe &width), .Some(unsafe &height), .Some(unsafe &subsamp), .Some(unsafe &colorspace))
 	}
 	if rc != 0 {
@@ -471,6 +476,7 @@ fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelForma
 	let dstSlice = pixels[0..byteLen]
 	var rc: I32 = -1
 	fixed (dstSlice, jpegData) {
+		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		let dstPtr = unsafe dstSlice.AsPtr()
 		rc = api.tjDecompress2(handle, .Some(unsafe jpegData.AsPtr()), jpegData.Len() as ffi.CULong, .Some(dstPtr), header.width, 0, header.height, pixelFormat, flags)
 	}

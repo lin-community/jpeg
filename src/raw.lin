@@ -55,8 +55,10 @@ fun DynOpen(path: String) -> ?*ffi.CVoid {
 		.None => return .None
 	}
 	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
 		unsafe alloc.Free(cpath)
 	}
+	// SAFETY: cpath is a valid NUL-terminated C string for this synchronous OS dynamic loader call.
 	unsafe win_load_library(cpath)
 }
 
@@ -67,8 +69,10 @@ fun DynOpen(path: String) -> ?*ffi.CVoid {
 		.None => return .None
 	}
 	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
 		unsafe alloc.Free(cpath)
 	}
+	// SAFETY: cpath is a valid NUL-terminated C string for this synchronous OS dynamic loader call.
 	unsafe unix_dlopen(cpath, 1)
 }
 
@@ -85,8 +89,10 @@ fun DynSym(handle: *ffi.CVoid, name: String) -> ?*ffi.CVoid {
 		.None => return .None
 	}
 	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
 		unsafe alloc.Free(cname)
 	}
+	// SAFETY: handle is a valid loaded library handle and cname is a valid NUL-terminated C string.
 	unsafe win_get_proc_address(handle, cname)
 }
 
@@ -97,8 +103,10 @@ fun DynSym(handle: *ffi.CVoid, name: String) -> ?*ffi.CVoid {
 		.None => return .None
 	}
 	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
 		unsafe alloc.Free(cname)
 	}
+	// SAFETY: handle is a valid loaded library handle and cname is a valid NUL-terminated C string.
 	unsafe unix_dlsym(handle, cname)
 }
 
@@ -111,11 +119,13 @@ fun DynSym(handle: *ffi.CVoid, name: String) -> ?*ffi.CVoid {
 
 @When(BuildTarget.OS == .Windows)
 fun DynClose(handle: *ffi.CVoid) {
+	// SAFETY: handle was opened by DynOpen and is closed at most once when no longer referenced.
 	_ = unsafe win_free_library(handle)
 }
 
 @When(BuildTarget.IS_UNIX)
 fun DynClose(handle: *ffi.CVoid) {
+	// SAFETY: handle was opened by DynOpen and is closed at most once when no longer referenced.
 	_ = unsafe unix_dlclose(handle)
 }
 
@@ -462,8 +472,10 @@ fun LoadApiFromHandle(handle: *ffi.CVoid, path: String) -> ^Api ! LoadError {
 	})
 }
 
+// SAFETY: global library API cache accessed exclusively while holding the loader lock.
 unsafe var gDefaultApi: ?^Api = .None
 // Retired handles stay mapped until process exit to eliminate hot-swap use-after-free.
+// SAFETY: global list of retired library handles accessed exclusively while holding the loader lock.
 unsafe var gRetiredHandles: List[*ffi.CVoid] = []
 // Channel semaphore: token present means locked, empty means unlocked.
 // WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-025 / #ISSUE-029 / #ISSUE-037 — use
@@ -493,6 +505,7 @@ fun ReleaseLoadLock() {
 }
 
 fun RetireHandle(handle: *ffi.CVoid) {
+	// SAFETY: caller holds the loader lock serializing access to global library state.
 	unsafe {
 		gRetiredHandles.Push(handle)
 	}
@@ -546,10 +559,12 @@ pub fun LoadApiUncached(overridePath: String) -> ^Api ! LoadError {
 // Must be called with `gLoadLock` held. Publishes only a fully resolved API table.
 fun LoadApiLocked(overridePath: String) -> ^Api ! LoadError {
 	if overridePath == "" {
+		// SAFETY: caller holds the loader lock serializing access to global library state.
 		if let .Some(cached) = unsafe gDefaultApi {
 			return .Ok(cached)
 		}
 		let api = try LoadApiUncached("")
+		// SAFETY: caller holds the loader lock serializing access to global library state.
 		unsafe {
 			gDefaultApi = .Some(api)
 		}
@@ -576,6 +591,7 @@ pub fun LoadLibraryFrom(path: String) -> Unit ! LoadError {
 	// Always open a fresh handle and resolve every symbol before publishing it. Explicit
 	// non-empty paths attempt only that exact path; empty paths search env/default candidates.
 	let api = try LoadApiUncached(path)
+	// SAFETY: caller holds the loader lock serializing access to global library state.
 	let prev = unsafe { gDefaultApi }
 	unsafe {
 		gDefaultApi = .Some(api)
@@ -606,6 +622,7 @@ pub fun LoadedLibraryPath() -> String {
 	defer {
 		ReleaseLoadLock()
 	}
+	// SAFETY: caller holds the loader lock serializing access to global library state.
 	match unsafe gDefaultApi {
 		.Some(api) => api.path
 		.None => ""
@@ -623,196 +640,235 @@ def Api {
 
 	pub fun TJBUFSIZE(self, width: I32, height: I32) -> ffi.CULong {
 		let f = self.tjbufsize
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(width, height)
 	}
 
 	pub fun tjCompress(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelSize: I32, dstBuf: ?*U8, compressedSize: ?*ffi.CULong, jpegSubsamp: I32, jpegQual: I32, flags: I32) -> I32 {
 		let f = self.tjCompress
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelSize, dstBuf, compressedSize, jpegSubsamp, jpegQual, flags)
 	}
 
 	pub fun tjDecompress(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, dstBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelSize: I32, flags: I32) -> I32 {
 		let f = self.tjDecompress
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, dstBuf, width, pitch, height, pixelSize, flags)
 	}
 
 	pub fun tjDecompressHeader(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, width: ?*I32, height: ?*I32) -> I32 {
 		let f = self.tjDecompressHeader
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, width, height)
 	}
 
 	pub fun tjDestroy(self, handle: tjhandle) -> I32 {
 		let f = self.tjDestroy
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle)
 	}
 
 	pub fun tjGetErrorStr(self) -> ?*U8 {
 		let f = self.tjGetErrorStr
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call()
 	}
 
 	pub fun tjInitCompress(self) -> tjhandle {
 		let f = self.tjInitCompress
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call()
 	}
 
 	pub fun tjInitDecompress(self) -> tjhandle {
 		let f = self.tjInitDecompress
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call()
 	}
 
 	pub fun TJBUFSIZEYUV(self, width: I32, height: I32, jpegSubsamp: I32) -> ffi.CULong {
 		let f = self.tjbufsizeyuv
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(width, height, jpegSubsamp)
 	}
 
 	pub fun tjDecompressHeader2(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, width: ?*I32, height: ?*I32, jpegSubsamp: ?*I32) -> I32 {
 		let f = self.tjDecompressHeader2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, width, height, jpegSubsamp)
 	}
 
 	pub fun tjDecompressToYUV(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, dstBuf: ?*U8, flags: I32) -> I32 {
 		let f = self.tjDecompressToYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, dstBuf, flags)
 	}
 
 	pub fun tjEncodeYUV(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelSize: I32, dstBuf: ?*U8, subsamp: I32, flags: I32) -> I32 {
 		let f = self.tjEncodeYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelSize, dstBuf, subsamp, flags)
 	}
 
 	pub fun tjAlloc(self, bytes: I32) -> ?*U8 {
 		let f = self.tjAlloc
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(bytes)
 	}
 
 	pub fun tjBufSize(self, width: I32, height: I32, jpegSubsamp: I32) -> ffi.CULong {
 		let f = self.tjBufSize
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(width, height, jpegSubsamp)
 	}
 
 	pub fun tjBufSizeYUV(self, width: I32, height: I32, subsamp: I32) -> ffi.CULong {
 		let f = self.tjBufSizeYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(width, height, subsamp)
 	}
 
 	pub fun tjCompress2(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, jpegBuf: ?*?*U8, jpegSize: ?*ffi.CULong, jpegSubsamp: I32, jpegQual: I32, flags: I32) -> I32 {
 		let f = self.tjCompress2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelFormat, jpegBuf, jpegSize, jpegSubsamp, jpegQual, flags)
 	}
 
 	pub fun tjDecompress2(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, dstBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, flags: I32) -> I32 {
 		let f = self.tjDecompress2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, dstBuf, width, pitch, height, pixelFormat, flags)
 	}
 
 	pub fun tjEncodeYUV2(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, dstBuf: ?*U8, subsamp: I32, flags: I32) -> I32 {
 		let f = self.tjEncodeYUV2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelFormat, dstBuf, subsamp, flags)
 	}
 
 	pub fun tjFree(self, buffer: ?*U8) {
 		let f = self.tjFree
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(buffer)
 	}
 
 	pub fun tjGetScalingFactors(self, numscalingfactors: ?*I32) -> ?*tjscalingfactor {
 		let f = self.tjGetScalingFactors
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(numscalingfactors)
 	}
 
 	pub fun tjInitTransform(self) -> tjhandle {
 		let f = self.tjInitTransform
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call()
 	}
 
 	pub fun tjTransform(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, n: I32, dstBufs: ?*?*U8, dstSizes: ?*ffi.CULong, transforms: ?*tjtransform, flags: I32) -> I32 {
 		let f = self.tjTransform
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, n, dstBufs, dstSizes, transforms, flags)
 	}
 
 	pub fun tjBufSizeYUV2(self, width: I32, align: I32, height: I32, subsamp: I32) -> ffi.CULong {
 		let f = self.tjBufSizeYUV2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(width, align, height, subsamp)
 	}
 
 	pub fun tjCompressFromYUV(self, handle: tjhandle, srcBuf: ?*U8, width: I32, align: I32, height: I32, subsamp: I32, jpegBuf: ?*?*U8, jpegSize: ?*ffi.CULong, jpegQual: I32, flags: I32) -> I32 {
 		let f = self.tjCompressFromYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, align, height, subsamp, jpegBuf, jpegSize, jpegQual, flags)
 	}
 
 	pub fun tjCompressFromYUVPlanes(self, handle: tjhandle, srcPlanes: ?*?*U8, width: I32, strides: ?*I32, height: I32, subsamp: I32, jpegBuf: ?*?*U8, jpegSize: ?*ffi.CULong, jpegQual: I32, flags: I32) -> I32 {
 		let f = self.tjCompressFromYUVPlanes
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcPlanes, width, strides, height, subsamp, jpegBuf, jpegSize, jpegQual, flags)
 	}
 
 	pub fun tjDecodeYUV(self, handle: tjhandle, srcBuf: ?*U8, align: I32, subsamp: I32, dstBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, flags: I32) -> I32 {
 		let f = self.tjDecodeYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, align, subsamp, dstBuf, width, pitch, height, pixelFormat, flags)
 	}
 
 	pub fun tjDecodeYUVPlanes(self, handle: tjhandle, srcPlanes: ?*?*U8, strides: ?*I32, subsamp: I32, dstBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, flags: I32) -> I32 {
 		let f = self.tjDecodeYUVPlanes
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcPlanes, strides, subsamp, dstBuf, width, pitch, height, pixelFormat, flags)
 	}
 
 	pub fun tjDecompressHeader3(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, width: ?*I32, height: ?*I32, jpegSubsamp: ?*I32, jpegColorspace: ?*I32) -> I32 {
 		let f = self.tjDecompressHeader3
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, width, height, jpegSubsamp, jpegColorspace)
 	}
 
 	pub fun tjDecompressToYUV2(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, dstBuf: ?*U8, width: I32, align: I32, height: I32, flags: I32) -> I32 {
 		let f = self.tjDecompressToYUV2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, dstBuf, width, align, height, flags)
 	}
 
 	pub fun tjDecompressToYUVPlanes(self, handle: tjhandle, jpegBuf: ?*U8, jpegSize: ffi.CULong, dstPlanes: ?*?*U8, width: I32, strides: ?*I32, height: I32, flags: I32) -> I32 {
 		let f = self.tjDecompressToYUVPlanes
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, jpegBuf, jpegSize, dstPlanes, width, strides, height, flags)
 	}
 
 	pub fun tjEncodeYUV3(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, dstBuf: ?*U8, align: I32, subsamp: I32, flags: I32) -> I32 {
 		let f = self.tjEncodeYUV3
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelFormat, dstBuf, align, subsamp, flags)
 	}
 
 	pub fun tjEncodeYUVPlanes(self, handle: tjhandle, srcBuf: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, dstPlanes: ?*?*U8, strides: ?*I32, subsamp: I32, flags: I32) -> I32 {
 		let f = self.tjEncodeYUVPlanes
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle, srcBuf, width, pitch, height, pixelFormat, dstPlanes, strides, subsamp, flags)
 	}
 
 	pub fun tjPlaneHeight(self, componentID: I32, height: I32, subsamp: I32) -> I32 {
 		let f = self.tjPlaneHeight
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(componentID, height, subsamp)
 	}
 
 	pub fun tjPlaneSizeYUV(self, componentID: I32, width: I32, stride: I32, height: I32, subsamp: I32) -> ffi.CULong {
 		let f = self.tjPlaneSizeYUV
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(componentID, width, stride, height, subsamp)
 	}
 
 	pub fun tjPlaneWidth(self, componentID: I32, width: I32, subsamp: I32) -> I32 {
 		let f = self.tjPlaneWidth
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(componentID, width, subsamp)
 	}
 
 	pub fun tjGetErrorCode(self, handle: tjhandle) -> I32 {
 		let f = self.tjGetErrorCode
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle)
 	}
 
 	pub fun tjGetErrorStr2(self, handle: tjhandle) -> ?*U8 {
 		let f = self.tjGetErrorStr2
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(handle)
 	}
 
 	pub fun tjLoadImage(self, filename: ?*U8, width: ?*I32, align: I32, height: ?*I32, pixelFormat: ?*I32, flags: I32) -> ?*U8 {
 		let f = self.tjLoadImage
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(filename, width, align, height, pixelFormat, flags)
 	}
 
 	pub fun tjSaveImage(self, filename: ?*U8, buffer: ?*U8, width: I32, pitch: I32, height: I32, pixelFormat: I32, flags: I32) -> I32 {
 		let f = self.tjSaveImage
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
 		unsafe f.Call(filename, buffer, width, pitch, height, pixelFormat, flags)
 	}
 }
