@@ -1,17 +1,18 @@
 # jpeg
 
-JPEG (`libjpeg-turbo` / TurboJPEG) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) built on `std.ffi` runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
+JPEG (`libjpeg-turbo` / TurboJPEG) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) built on Lin 0.20 `core.ffi` C ABI types plus `std.ffi` C-string helpers for runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
 
-基于 `std.ffi` 运行时动态加载的 Lin 语言 JPEG (`libjpeg-turbo` / TurboJPEG) 绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
+基于 Lin 0.20 `core.ffi` C ABI 类型与 `std.ffi` C 字符串辅助函数的运行时动态加载 Lin 语言 JPEG (`libjpeg-turbo` / TurboJPEG) 绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
 
 ---
 
 ## Features / 特性
 
-- **Generated dynamic FFI bindings / 自动生成的动态 FFI 绑定**：`src/raw.lin` is generated directly from `headers/turbojpeg.h` using `bindgen --mode dynamic`, targeting the TurboJPEG C API compatible with both `libjpeg-turbo` 2.x and 3.x.
+- **Generated dynamic FFI bindings / 自动生成的动态 FFI 绑定**：`src/raw.lin` is generated directly from `headers/turbojpeg.h` using `bindgen --mode dynamic` (Lin 0.20 `core.ffi` C ABI + `std.ffi` helpers, no private runtime ABI), targeting the TurboJPEG C API compatible with both `libjpeg-turbo` 2.x and 3.x.
 - **One-shot encoding & decoding / 一次性编解码**：`Encode`, `EncodeWithPitch`, `EncodeRgb`, `EncodeRgba`, `EncodeGray`, `Decode`, `DecodeRgb`, `DecodeRgba`, `DecodeGray`, `ReadHeader`.
 - **Reusable contexts / 可复用上下文**：`Encoder` (`tjInitCompress`) and `Decoder` (`tjInitDecompress`) with `defer`-friendly idempotent `Close()` / `Free()`.
 - **Pixel formats, quality & subsampling / 像素格式、质量与色度子采样**：Full `TJPF_*`, `TJSAMP_*`, `TJCS_*`, `TJFLAG_*` constants, `EncodeOptions`, and pure validation helpers (`PixelSize`, `ValidateQuality`, `ValidateSubsampling`, `ValidatePixelBuffer`, `HasJpegMagic`).
+- **Decode resource budgets / 解码资源预算**：Default `DecodeLimits` enforces `16384` max dimension, `67_108_864` pixels, and `256 MiB` decoded pixel bytes before native decoding (`width > maxPixels / height` overflow-safe check). Use `DecodeWithLimits`, `DecodeRgbWithLimits`, `DecodeRgbaWithLimits`, `DecodeGrayWithLimits`, `ReadHeaderWithLimits`, or `Decoder.DecodeWithLimits` for custom limits; non-positive limits are rejected with `ERR_INVALID_ARGUMENT`, and exceeded budgets return `ERR_DECODE_LIMIT_EXCEEDED` before calling the C decoder.
 - **Structured error handling / 结构化错误处理**：`JpegError` with TurboJPEG error codes/messages (`tjGetErrorCode` / `tjGetErrorStr2`).
 - **Flexible library discovery / 灵活的动态库发现**：Runtime discovery with `LIN_JPEG_LIB` environment variable override and `LoadLibraryFrom(path)`.
 
@@ -64,6 +65,12 @@ This package loads `libturbojpeg` at runtime. If not already on your system's de
 brew install jpeg-turbo
 ```
 
+Homebrew installs `jpeg-turbo` keg-only (not linked into `/opt/homebrew/lib` or `/usr/local/lib`). The loader searches the standard keg-only prefix paths (`/opt/homebrew/opt/jpeg-turbo/lib` on Apple Silicon, `/usr/local/opt/jpeg-turbo/lib` on Intel) automatically; if your prefix differs, set:
+
+```bash
+export LIN_JPEG_LIB="$(brew --prefix jpeg-turbo)/lib/libturbojpeg.dylib"
+```
+
 ---
 
 ## Quick Start / 快速上手
@@ -72,7 +79,7 @@ Add to `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/jpeg" = "0.1.0"
+"lin-community/jpeg" = "0.1.2"
 ```
 
 Example:
@@ -105,8 +112,8 @@ lin check --deny-warnings .
 lin test --no-cache -v .
 ```
 
-- Offline unit tests (constants, pixel format/subsampling helpers, quality/dimension/buffer validation, error types, candidate path resolution) always run without requiring `libturbojpeg`.
-- End-to-end RGB/RGBA/grayscale encoding, header inspection, decoding, and reusable `Encoder`/`Decoder` tests automatically run whenever `libturbojpeg` is available on the host (or via `LIN_JPEG_LIB`).
+- Offline unit tests (constants, pixel format/subsampling helpers, quality/dimension/buffer validation, error types, candidate path resolution, decode budget/overflow/malformed-header adversarial tests) always run without requiring `libturbojpeg`.
+- End-to-end RGB/RGBA/grayscale encoding, header inspection, decoding, decode-limit enforcement, and reusable `Encoder`/`Decoder` tests automatically run whenever `libturbojpeg` is available on the host (or via `LIN_JPEG_LIB`).
 
 ## License
 

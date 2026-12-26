@@ -1,10 +1,10 @@
 [package]
 name = "jpeg"
-version = "0.1.1"
-lin = ">=0.20.0"
+version = "0.1.2"
+lin = ">=0.21.0"
 entry = "src"
 description = "JPEG (libjpeg-turbo / TurboJPEG) FFI bindings and idiomatic image encoding/decoding wrapper for Lin via dynamic loading."
-description_zh = "基于动态加载的 Lin 语言 JPEG (libjpeg-turbo / TurboJPEG) 绑定与惯用图像编解码封装库。"
+description_zh = "基于 core.ffi / std.ffi 动态加载的 Lin 语言 JPEG (libjpeg-turbo / TurboJPEG) 绑定与惯用图像编解码封装库（含默认解码资源预算）。"
 license = "Apache-2.0"
 
 [dependencies]
