@@ -150,9 +150,9 @@ fun TestPixelFormatsSubsamplingAndValidation(t: ^testing.Test) {
 
 @Test
 fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
-	let win = ResolveLibraryCandidates("C:\\custom\\turbojpeg.dll", "libturbojpeg.dll", "windows")
+	let win = ResolveLibraryCandidates(#"C:\custom\turbojpeg.dll"#, "libturbojpeg.dll", "windows")
 	t.Assert(win.Len() >= 3)
-	t.Equal(win[0], "C:\\custom\\turbojpeg.dll")
+	t.Equal(win[0], #"C:\custom\turbojpeg.dll"#)
 	t.Equal(win[1], "libturbojpeg.dll")
 	t.Equal(win[2], "turbojpeg.dll")
 
@@ -189,9 +189,9 @@ fun MakeSofHeader(width: I32, height: I32) -> List[U8] {
 	out.Push(0x00u8)
 	out.Push(0x0Bu8)
 	out.Push(0x08u8)
-	out.Push((height >> 8 & 0xFF) as U8)
+	out.Push(((height >> 8) & 0xFF) as U8)
 	out.Push((height & 0xFF) as U8)
-	out.Push((width >> 8 & 0xFF) as U8)
+	out.Push(((width >> 8) & 0xFF) as U8)
 	out.Push((width & 0xFF) as U8)
 	out.Push(0x01u8)
 	out.Push(0x01u8)
@@ -242,7 +242,14 @@ fun TestDecodeLimitDefaultsAndLegacyLiterals(t: ^testing.Test) {
 
 @Test
 fun TestDecodeLimitRejectsInvalidConfig(t: ^testing.Test) {
-	let cases: List[DecodeLimits] = [DecodeLimits{ maxDimension: 0; maxPixels: 100; maxBytes: 100 }, DecodeLimits{ maxDimension: -1; maxPixels: 100; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: 0; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: -5; maxBytes: 100 }, DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: 0 }, DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: -1 }]
+	let cases: List[DecodeLimits] = [
+		DecodeLimits{ maxDimension: 0; maxPixels: 100; maxBytes: 100 },
+		DecodeLimits{ maxDimension: -1; maxPixels: 100; maxBytes: 100 },
+		DecodeLimits{ maxDimension: 16; maxPixels: 0; maxBytes: 100 },
+		DecodeLimits{ maxDimension: 16; maxPixels: -5; maxBytes: 100 },
+		DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: 0 },
+		DecodeLimits{ maxDimension: 16; maxPixels: 100; maxBytes: -1 },
+	]
 	var i: I64 = 0
 	for i < cases.Len() {
 		match ValidateDecodeLimits(cases[i]) {
@@ -398,13 +405,24 @@ fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
 	badInputs.Push(truncatedMarker)
 	let truncatedAppLen: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8]
 	badInputs.Push(truncatedAppLen)
-	let truncatedAppPayload: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8, 0x4Au8, 0x46u8]
+	let truncatedAppPayload: List[U8] = [
+		0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8, 0x4Au8, 0x46u8,
+	]
 	badInputs.Push(truncatedAppPayload)
-	let sosBeforeSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xDAu8, 0x00u8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8]
+	let sosBeforeSof: List[U8] = [
+		0xFFu8, 0xD8u8, 0xFFu8, 0xDAu8, 0x00u8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+		0x00u8,
+	]
 	badInputs.Push(sosBeforeSof)
-	let truncatedSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x07u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8, 0x01u8]
+	let truncatedSof: List[U8] = [
+		0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x07u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8,
+		0x01u8,
+	]
 	badInputs.Push(truncatedSof)
-	let zeroComponents: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x08u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8]
+	let zeroComponents: List[U8] = [
+		0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x08u8, 0x08u8, 0x00u8, 0x08u8, 0x00u8, 0x08u8,
+		0x00u8,
+	]
 	badInputs.Push(zeroComponents)
 	let zeroDim: List[U8] = MakeSofHeader(0, 8)
 	let eoiBeforeSof: List[U8] = [0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8]
@@ -471,7 +489,9 @@ fun MakeTestGray(width: I32, height: I32) -> List[U8] {
 
 @Test
 fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
-	if !IsAvailable() { return }
+	if !IsAvailable() {
+		return
+	}
 
 	// 1. One-shot RGB encode -> ReadHeader -> DecodeRgb & DecodeRgba
 	let rgb = MakeTestRgb(16, 12)
@@ -583,7 +603,9 @@ fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
 
 @Test
 fun TestDecodeWithLimitsNativePath(t: ^testing.Test) {
-	if !IsAvailable() { return }
+	if !IsAvailable() {
+		return
+	}
 	let rgb = MakeTestRgb(16, 12)
 	let jpegBytes = match EncodeRgb(rgb, 16, 12, 85) {
 		.Ok(b) => b
@@ -807,7 +829,9 @@ fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
 
 @Test
 fun TestLoadLibraryFromEmptyPathRetainsOldApi(t: ^testing.Test) {
-	if !IsAvailable() { return }
+	if !IsAvailable() {
+		return
+	}
 	let beforePath = LoadedLibraryPath()
 	let beforeApi = match LoadApi("") {
 		.Ok(api) => api
@@ -819,7 +843,7 @@ fun TestLoadLibraryFromEmptyPathRetainsOldApi(t: ^testing.Test) {
 	match LoadLibraryFrom("") {
 		.Ok(_) => {}
 		.Err(e) => {
-			t.Fail("LoadLibraryFrom(\"\") failed: " + e.ToString())
+			t.Fail(#"LoadLibraryFrom("") failed: "# + e.ToString())
 			return
 		}
 	}

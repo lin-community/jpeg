@@ -242,7 +242,12 @@ pub fun ValidateDecodeDimensions(width: I32, height: I32, limits: DecodeLimits) 
 }
 
 /// Validates the decoded pixel byte size against `limits.maxBytes` using overflow-safe division.
-pub fun ValidateDecodeByteBudget(width: I32, height: I32, bytesPerPixel: I32, limits: DecodeLimits) -> Unit ! JpegError {
+pub fun ValidateDecodeByteBudget(
+	width: I32,
+	height: I32,
+	bytesPerPixel: I32,
+	limits: DecodeLimits,
+) -> Unit ! JpegError {
 	try ValidateDecodeDimensions(width, height, limits)
 	if bytesPerPixel <= 0 {
 		return .Err(JpegError.New(ERR_INVALID_ARGUMENT, "bytesPerPixel must be positive"))
@@ -255,7 +260,9 @@ pub fun ValidateDecodeByteBudget(width: I32, height: I32, bytesPerPixel: I32, li
 }
 
 fun IsSofMarker(marker: U8) -> Bool {
-	if marker < 0xC0u8 || marker > 0xCFu8 { return false }
+	if marker < 0xC0u8 || marker > 0xCFu8 {
+		return false
+	}
 	marker != 0xC4u8 && marker != 0xC8u8 && marker != 0xCCu8
 }
 
@@ -286,7 +293,7 @@ pub fun ProbeJpegDimensions(jpegData: List[U8]) -> JpegDimensions ! JpegError {
 		if marker == 0x00u8 {
 			return .Err(JpegError.New(ERR_DECODE_HEADER_FAILED, "invalid JPEG marker code"))
 		}
-		if marker == 0xD8u8 || marker == 0x01u8 || marker >= 0xD0u8 && marker <= 0xD7u8 {
+		if marker == 0xD8u8 || marker == 0x01u8 || (marker >= 0xD0u8 && marker <= 0xD7u8) {
 			continue
 		}
 		if marker == 0xD9u8 {
@@ -371,7 +378,9 @@ fun LastTjError(api: ^Api, handle: tjhandle, errCode: I32, fallback: String) -> 
 		.Some(p) => unsafe sffi.StringFromC(p)
 		.None => fallback
 	}
-	if msg == "" { return JpegError.FromTurboJpeg(errCode, tjCode, fallback) }
+	if msg == "" {
+		return JpegError.FromTurboJpeg(errCode, tjCode, fallback)
+	}
 	JpegError.FromTurboJpeg(errCode, tjCode, msg)
 }
 
@@ -382,7 +391,7 @@ fun NewByteList(count: I64) -> List[U8] {
 		let empty: List[U8] = []
 		return empty
 	}
-	var buf = List[U8].WithCapacity(count)
+	let buf = List[U8].WithCapacity(count)
 	// SAFETY: WithCapacity(count) reserves backing storage; caller initializes all count bytes before read.
 	unsafe {
 		buf.SetLen(count)
@@ -397,7 +406,7 @@ fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
 		let empty: List[U8] = []
 		return empty
 	}
-	var out = NewByteList(count)
+	let out = NewByteList(count)
 	let slice = out[0..count]
 	fixed (slice) {
 		// SAFETY: slice is pinned by fixed with length count, and ptr points to at least count readable native bytes.
@@ -408,7 +417,16 @@ fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
 	out
 }
 
-fun EncodeWithHandle(api: ^Api, handle: tjhandle, pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+fun EncodeWithHandle(
+	api: ^Api,
+	handle: tjhandle,
+	pixels: List[U8],
+	width: I32,
+	height: I32,
+	pitch: I32,
+	pixelFormat: I32,
+	options: EncodeOptions,
+) -> List[U8] ! JpegError {
 	let effectivePitch = try ValidatePixelBuffer(pixels.Len(), width, height, pitch, pixelFormat)
 	try ValidateQuality(options.quality)
 	try ValidateSubsampling(options.subsampling)
@@ -418,7 +436,19 @@ fun EncodeWithHandle(api: ^Api, handle: tjhandle, pixels: List[U8], width: I32, 
 	var rc: I32 = -1
 	fixed (pixels) {
 		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
-		rc = api.tjCompress2(handle, .Some(unsafe pixels.AsPtr()), width, effectivePitch, height, pixelFormat, .Some(unsafe &jpegPtr), .Some(unsafe &jpegSize), options.subsampling, options.quality, options.flags)
+		rc = api.tjCompress2(
+			handle,
+			.Some(unsafe pixels.AsPtr()),
+			width,
+			effectivePitch,
+			height,
+			pixelFormat,
+			.Some(unsafe &jpegPtr),
+			.Some(unsafe &jpegSize),
+			options.subsampling,
+			options.quality,
+			options.flags,
+		)
 	}
 	if rc != 0 {
 		if let .Some(ptr) = jpegPtr {
@@ -437,7 +467,12 @@ fun EncodeWithHandle(api: ^Api, handle: tjhandle, pixels: List[U8], width: I32, 
 	}
 }
 
-fun ReadHeaderWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], limits: DecodeLimits) -> JpegHeader ! JpegError {
+fun ReadHeaderWithHandle(
+	api: ^Api,
+	handle: tjhandle,
+	jpegData: List[U8],
+	limits: DecodeLimits,
+) -> JpegHeader ! JpegError {
 	try ValidateDecodeLimits(limits)
 	let dims = try ProbeJpegDimensions(jpegData)
 	try ValidateDecodeDimensions(dims.width, dims.height, limits)
@@ -449,7 +484,15 @@ fun ReadHeaderWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], limits
 	var rc: I32 = -1
 	fixed (jpegData) {
 		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
-		rc = api.tjDecompressHeader3(handle, .Some(unsafe jpegData.AsPtr()), dataLen as ffi.CULong, .Some(unsafe &width), .Some(unsafe &height), .Some(unsafe &subsamp), .Some(unsafe &colorspace))
+		rc = api.tjDecompressHeader3(
+			handle,
+			.Some(unsafe jpegData.AsPtr()),
+			dataLen as ffi.CULong,
+			.Some(unsafe &width),
+			.Some(unsafe &height),
+			.Some(unsafe &subsamp),
+			.Some(unsafe &colorspace),
+		)
 	}
 	if rc != 0 {
 		return .Err(LastTjError(api, handle, ERR_DECODE_HEADER_FAILED, "tjDecompressHeader3 failed"))
@@ -463,7 +506,14 @@ fun ReadHeaderWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], limits
 	})
 }
 
-fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelFormat: I32, flags: I32, limits: DecodeLimits) -> DecodedImage ! JpegError {
+fun DecodeWithHandle(
+	api: ^Api,
+	handle: tjhandle,
+	jpegData: List[U8],
+	pixelFormat: I32,
+	flags: I32,
+	limits: DecodeLimits,
+) -> DecodedImage ! JpegError {
 	let bpp = try PixelSize(pixelFormat)
 	try ValidateDecodeLimits(limits)
 	let header = try ReadHeaderWithHandle(api, handle, jpegData, limits)
@@ -472,13 +522,23 @@ fun DecodeWithHandle(api: ^Api, handle: tjhandle, jpegData: List[U8], pixelForma
 	if byteLen <= 0 {
 		return .Err(JpegError.New(ERR_DECODE_FAILED, "invalid decoded image size"))
 	}
-	var pixels = NewByteList(byteLen)
+	let pixels = NewByteList(byteLen)
 	let dstSlice = pixels[0..byteLen]
 	var rc: I32 = -1
 	fixed (dstSlice, jpegData) {
 		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		let dstPtr = unsafe dstSlice.AsPtr()
-		rc = api.tjDecompress2(handle, .Some(unsafe jpegData.AsPtr()), jpegData.Len() as ffi.CULong, .Some(dstPtr), header.width, 0, header.height, pixelFormat, flags)
+		rc = api.tjDecompress2(
+			handle,
+			.Some(unsafe jpegData.AsPtr()),
+			jpegData.Len() as ffi.CULong,
+			.Some(dstPtr),
+			header.width,
+			0,
+			header.height,
+			pixelFormat,
+			flags,
+		)
 	}
 	if rc != 0 {
 		return .Err(LastTjError(api, handle, ERR_DECODE_FAILED, "tjDecompress2 failed"))
@@ -528,9 +588,26 @@ def Encoder {
 
 	/// Encodes raw pixel bytes into a JPEG bitstream using this reusable encoder.
 
-	pub fun Encode(self, pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+	pub fun Encode(
+		self,
+		pixels: List[U8],
+		width: I32,
+		height: I32,
+		pitch: I32,
+		pixelFormat: I32,
+		options: EncodeOptions,
+	) -> List[U8] ! JpegError {
 		match self.state.handle {
-			.Some(_) => EncodeWithHandle(self.state.api, self.state.handle, pixels, width, height, pitch, pixelFormat, options)
+			.Some(_) => EncodeWithHandle(
+				self.state.api,
+				self.state.handle,
+				pixels,
+				width,
+				height,
+				pitch,
+				pixelFormat,
+				options,
+			)
 			.None => .Err(JpegError.New(ERR_CONTEXT_CLOSED, "cannot encode with a closed Encoder"))
 		}
 	}
@@ -616,7 +693,13 @@ def Decoder {
 
 	/// Decodes a JPEG bitstream into `pixelFormat` with explicit decode resource limits.
 
-	pub fun DecodeWithLimits(self, jpegData: List[U8], pixelFormat: I32, flags: I32, limits: DecodeLimits) -> DecodedImage ! JpegError {
+	pub fun DecodeWithLimits(
+		self,
+		jpegData: List[U8],
+		pixelFormat: I32,
+		flags: I32,
+		limits: DecodeLimits,
+	) -> DecodedImage ! JpegError {
 		match self.state.handle {
 			.Some(_) => DecodeWithHandle(self.state.api, self.state.handle, jpegData, pixelFormat, flags, limits)
 			.None => .Err(JpegError.New(ERR_CONTEXT_CLOSED, "cannot decode with a closed Decoder"))
@@ -719,12 +802,25 @@ pub fun DecodeGrayWithLimits(jpegData: List[U8], limits: DecodeLimits) -> Decode
 }
 
 /// Encodes tightly packed pixels in `pixelFormat` into a JPEG bitstream using `options`.
-pub fun Encode(pixels: List[U8], width: I32, height: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+pub fun Encode(
+	pixels: List[U8],
+	width: I32,
+	height: I32,
+	pixelFormat: I32,
+	options: EncodeOptions,
+) -> List[U8] ! JpegError {
 	EncodeWithPitch(pixels, width, height, 0, pixelFormat, options)
 }
 
 /// Encodes pixels with an explicit row `pitch` into a JPEG bitstream using `options`.
-pub fun EncodeWithPitch(pixels: List[U8], width: I32, height: I32, pitch: I32, pixelFormat: I32, options: EncodeOptions) -> List[U8] ! JpegError {
+pub fun EncodeWithPitch(
+	pixels: List[U8],
+	width: I32,
+	height: I32,
+	pitch: I32,
+	pixelFormat: I32,
+	options: EncodeOptions,
+) -> List[U8] ! JpegError {
 	_ = try ValidatePixelBuffer(pixels.Len(), width, height, pitch, pixelFormat)
 	try ValidateQuality(options.quality)
 	try ValidateSubsampling(options.subsampling)
