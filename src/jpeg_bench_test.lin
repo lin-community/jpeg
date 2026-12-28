@@ -1,0 +1,52 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchCandidateLibraryPaths(b: ^testing.Bench) {
+	b.Iter { =>
+		let paths = CandidateLibraryPaths("")
+		b.Keep(paths.Len())
+	}
+}
+
+@Bench
+fun BenchValidateDecodeLimitsAndBudget(b: ^testing.Bench) {
+	let limits = DecodeLimits{}
+	let dims: List[I32] = [640i32, 480i32, 1920i32, 1080i32, 3840i32, 2160i32, 1280i32, 720i32]
+	let state: List[I64] = [0]
+	b.Iter { =>
+		let idx = (state[0] & 3) * 2
+		state[0] = state[0] + 1
+		let w = dims[idx]
+		let h = dims[idx + 1]
+		var ok: I64 = 0
+		if let .Ok(_) = ValidateDecodeLimits(limits) {
+			ok += 1
+		}
+		if let .Ok(_) = ValidateDecodeDimensions(w, h, limits) {
+			ok += 1
+		}
+		if let .Ok(_) = ValidateDecodeByteBudget(w, h, 4i32, limits) {
+			ok += 1
+		}
+		b.Keep(ok)
+	}
+}
+
+@Bench
+fun BenchValidateQualityAndColorspace(b: ^testing.Bench) {
+	let qualities: List[I32] = [1i32, 75i32, 90i32, 100i32]
+	let spaces: List[I32] = [0i32, 1i32, 2i32, 3i32]
+	let state: List[I64] = [0]
+	b.Iter { =>
+		let i = state[0] & 3
+		state[0] = state[0] + 1
+		var acc: I64 = 0
+		if let .Ok(_) = ValidateQuality(qualities[i]) {
+			acc += 1
+		}
+		acc += ColorspaceName(spaces[i]).Len()
+		b.Keep(acc)
+	}
+}
