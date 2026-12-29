@@ -1,0 +1,28 @@
+//! Demonstrates offline JPEG SOF probing, DecodeLimits budget enforcement,
+//! and optional live libjpeg-turbo encode/decode roundtrip.
+
+import src as jpeg
+
+pub fun Main() {
+	let limits = jpeg.DecodeLimits.Default()
+	Println("Default decode budget: maxDimension=${limits.maxDimension}, maxBytes=${limits.maxBytes}")
+	Println("libturbojpeg available: ${jpeg.IsAvailable()}")
+
+	if jpeg.IsAvailable() {
+		let pixels: List[U8] = []
+		var i: I64 = 0
+		for i < 8 * 8 * 3 {
+			pixels.Push((i % 255) as U8)
+			i += 1
+		}
+		match jpeg.EncodeRgb(pixels, 8, 8, 85) {
+			.Ok(encoded) => {
+				match jpeg.ProbeJpegDimensions(encoded) {
+					.Ok(dims) => Println("Encoded ${encoded.Len()} bytes (${dims.width}x${dims.height})")
+					.Err(e) => Println("Probe failed: ${e.ToString()}")
+				}
+			}
+			.Err(e) => Println("Encode failed: ${e.ToString()}")
+		}
+	}
+}

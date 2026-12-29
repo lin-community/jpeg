@@ -435,16 +435,21 @@ fun EncodeWithHandle(
 	var jpegSize: ffi.CULong = 0
 	var rc: I32 = -1
 	fixed (pixels) {
-		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
+		// SAFETY: pixels is pinned by fixed and stack locals jpegPtr/jpegSize stay alive for this synchronous FFI call.
+		let srcPtr = unsafe pixels.AsPtr()
+		// SAFETY: jpegPtr is a valid local stack slot alive for the duration of tjCompress2.
+		let outBufPtr = unsafe &jpegPtr
+		// SAFETY: jpegSize is a valid local stack slot alive for the duration of tjCompress2.
+		let outSizePtr = unsafe &jpegSize
 		rc = api.tjCompress2(
 			handle,
-			.Some(unsafe pixels.AsPtr()),
+			.Some(srcPtr),
 			width,
 			effectivePitch,
 			height,
 			pixelFormat,
-			.Some(unsafe &jpegPtr),
-			.Some(unsafe &jpegSize),
+			.Some(outBufPtr),
+			.Some(outSizePtr),
 			options.subsampling,
 			options.quality,
 			options.flags,
@@ -483,15 +488,24 @@ fun ReadHeaderWithHandle(
 	var colorspace: I32 = 0
 	var rc: I32 = -1
 	fixed (jpegData) {
-		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
+		// SAFETY: jpegData is pinned by fixed for the duration of this synchronous FFI call.
+		let srcPtr = unsafe jpegData.AsPtr()
+		// SAFETY: width/height/subsamp/colorspace are valid stack locals alive for tjDecompressHeader3.
+		let widthPtr = unsafe &width
+		// SAFETY: height is a valid local stack slot alive for tjDecompressHeader3.
+		let heightPtr = unsafe &height
+		// SAFETY: subsamp is a valid local stack slot alive for tjDecompressHeader3.
+		let subsampPtr = unsafe &subsamp
+		// SAFETY: colorspace is a valid local stack slot alive for tjDecompressHeader3.
+		let colorspacePtr = unsafe &colorspace
 		rc = api.tjDecompressHeader3(
 			handle,
-			.Some(unsafe jpegData.AsPtr()),
+			.Some(srcPtr),
 			dataLen as ffi.CULong,
-			.Some(unsafe &width),
-			.Some(unsafe &height),
-			.Some(unsafe &subsamp),
-			.Some(unsafe &colorspace),
+			.Some(widthPtr),
+			.Some(heightPtr),
+			.Some(subsampPtr),
+			.Some(colorspacePtr),
 		)
 	}
 	if rc != 0 {
@@ -526,11 +540,13 @@ fun DecodeWithHandle(
 	let dstSlice = pixels[0..byteLen]
 	var rc: I32 = -1
 	fixed (dstSlice, jpegData) {
-		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
+		// SAFETY: dstSlice is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		let dstPtr = unsafe dstSlice.AsPtr()
+		// SAFETY: jpegData is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
+		let srcPtr = unsafe jpegData.AsPtr()
 		rc = api.tjDecompress2(
 			handle,
-			.Some(unsafe jpegData.AsPtr()),
+			.Some(srcPtr),
 			jpegData.Len() as ffi.CULong,
 			.Some(dstPtr),
 			header.width,

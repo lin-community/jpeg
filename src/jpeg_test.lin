@@ -490,6 +490,7 @@ fun MakeTestGray(width: I32, height: I32) -> List[U8] {
 @Test
 fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
 	if !IsAvailable() {
+		t.Skip("libturbojpeg not installed on host")
 		return
 	}
 
@@ -604,6 +605,7 @@ fun TestEndToEndRoundtripAndReusableContexts(t: ^testing.Test) {
 @Test
 fun TestDecodeWithLimitsNativePath(t: ^testing.Test) {
 	if !IsAvailable() {
+		t.Skip("libturbojpeg not installed on host")
 		return
 	}
 	let rgb = MakeTestRgb(16, 12)
@@ -693,6 +695,7 @@ fun TestBulkListCopyHelper(t: ^testing.Test) {
 	let src: List[U8] = [0 as U8, 1 as U8, 127 as U8, 128 as U8, 255 as U8]
 	var dst: List[U8] = []
 	fixed (src) {
+		// SAFETY: src is pinned by fixed for the duration of CopyBytesFromPtr.
 		let p = unsafe { src.AsPtr() }
 		dst = CopyBytesFromPtr(p, src.Len())
 	}
@@ -704,7 +707,9 @@ fun TestBulkListCopyHelper(t: ^testing.Test) {
 	}
 	var emptyDst: List[U8] = []
 	fixed (src) {
-		emptyDst = CopyBytesFromPtr(unsafe { src.AsPtr() }, 0)
+		// SAFETY: src is pinned by fixed; count=0 performs no native reads.
+		let p = unsafe { src.AsPtr() }
+		emptyDst = CopyBytesFromPtr(p, 0)
 	}
 	t.Equal(emptyDst.Len(), 0)
 }
@@ -752,7 +757,7 @@ fun HostSystemLibraryPath() -> String {
 }
 
 @Test
-fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
+fun TestMissingExplicitPathFailsWithoutFallback(t: ^testing.Test) {
 	let missing = "__lin_jpeg_missing_library__.dylib"
 	let defaultFirst = CandidateLibraryPaths("")[0]
 	match LoadLibraryFrom(missing) {
@@ -769,8 +774,16 @@ fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
 	}
 	if !IsAvailable() {
 		t.Equal(LoadedLibraryPath(), "")
+	}
+}
+
+@Test
+fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
+	if !IsAvailable() {
+		t.Skip("libturbojpeg not installed on host")
 		return
 	}
+	let missing = "__lin_jpeg_missing_library__.dylib"
 	let beforePath = LoadedLibraryPath()
 	let beforeApi = match LoadApi("") {
 		.Ok(api) => api
@@ -830,6 +843,7 @@ fun TestMissingExplicitPathPreservesLoadedState(t: ^testing.Test) {
 @Test
 fun TestLoadLibraryFromEmptyPathRetainsOldApi(t: ^testing.Test) {
 	if !IsAvailable() {
+		t.Skip("libturbojpeg not installed on host")
 		return
 	}
 	let beforePath = LoadedLibraryPath()
