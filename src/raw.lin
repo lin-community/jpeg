@@ -162,12 +162,12 @@ pub const TJFLAG_STOPONWARNING: I32 = 8192
 pub const TJFLAG_PROGRESSIVE: I32 = 16384
 pub const TJFLAG_LIMITSCANS: I32 = 32768
 
-pub type TJINIT = I32
+pub alias TJINIT = I32
 pub const TJINIT_COMPRESS: I32 = 0
 pub const TJINIT_DECOMPRESS: I32 = 1
 pub const TJINIT_TRANSFORM: I32 = 2
 
-pub type TJSAMP = I32
+pub alias TJSAMP = I32
 pub const TJSAMP_444: I32 = 0
 pub const TJSAMP_422: I32 = 1
 pub const TJSAMP_420: I32 = 2
@@ -177,7 +177,7 @@ pub const TJSAMP_411: I32 = 5
 pub const TJSAMP_441: I32 = 6
 pub const TJSAMP_UNKNOWN: I32 = -1
 
-pub type TJPF = I32
+pub alias TJPF = I32
 pub const TJPF_RGB: I32 = 0
 pub const TJPF_BGR: I32 = 1
 pub const TJPF_RGBX: I32 = 2
@@ -192,14 +192,14 @@ pub const TJPF_ARGB: I32 = 10
 pub const TJPF_CMYK: I32 = 11
 pub const TJPF_UNKNOWN: I32 = -1
 
-pub type TJCS = I32
+pub alias TJCS = I32
 pub const TJCS_RGB: I32 = 0
 pub const TJCS_YCbCr: I32 = 1
 pub const TJCS_GRAY: I32 = 2
 pub const TJCS_CMYK: I32 = 3
 pub const TJCS_YCCK: I32 = 4
 
-pub type TJPARAM = I32
+pub alias TJPARAM = I32
 pub const TJPARAM_STOPONWARNING: I32 = 0
 pub const TJPARAM_BOTTOMUP: I32 = 1
 pub const TJPARAM_NOREALLOC: I32 = 2
@@ -227,11 +227,11 @@ pub const TJPARAM_MAXMEMORY: I32 = 23
 pub const TJPARAM_MAXPIXELS: I32 = 24
 pub const TJPARAM_SAVEMARKERS: I32 = 25
 
-pub type TJERR = I32
+pub alias TJERR = I32
 pub const TJERR_WARNING: I32 = 0
 pub const TJERR_FATAL: I32 = 1
 
-pub type TJXOP = I32
+pub alias TJXOP = I32
 pub const TJXOP_NONE: I32 = 0
 pub const TJXOP_HFLIP: I32 = 1
 pub const TJXOP_VFLIP: I32 = 2
@@ -264,7 +264,7 @@ pub struct tjtransform {
 	pub customFilter: ?ffi.CFunc[(?*I16, tjregion, tjregion, I32, I32, ?*tjtransform) -> I32]
 }
 
-pub type tjhandle = ?*ffi.CVoid
+pub alias tjhandle = ?*ffi.CVoid
 
 /// Dynamically loaded C API function pointer table.
 pub struct Api {
