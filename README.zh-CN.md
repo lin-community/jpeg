@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 [Lin](https://github.com/linlang-dev/lin) `>=0.22.0`、`core.ffi` C ABI 类型、`std.ffi` C 字符串辅助函数以及 `lin-community/dynload`（`>=0.1.5`）的运行时动态加载 JPEG（`libjpeg-turbo` / TurboJPEG）绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
+基于 [Lin](https://github.com/linlang-dev/lin) `>=0.22.0`、`core.ffi` C ABI 类型、`std.ffi` C 字符串辅助函数以及 `lin-community/dynload`（`>=0.1.7`）的运行时动态加载 JPEG（`libjpeg-turbo` / TurboJPEG）绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
 
 ---
 
@@ -79,7 +79,7 @@ export LIN_JPEG_LIB="$(brew --prefix jpeg-turbo)/lib/libturbojpeg.dylib"
 
 ```toml
 [dependencies]
-"lin-community/jpeg" = "0.1.3"
+"lin-community/jpeg" = "0.1.6"
 ```
 
 示例：
@@ -108,8 +108,12 @@ fun Main() -> Unit ! jpeg.JpegError {
 
 ```bash
 lin fmt --check .
-lin check --deny-warnings .
+lin check --deny-warnings --include-tests .
 lin test --no-cache -v .
+lin test --no-cache --opt speed -v .
+lin test --no-cache --race .
+lin test --no-cache --ubsan .
+lin bench --opt speed --time 100ms --samples 3 .
 ```
 
 - 离线单元测试（常量、像素格式/子采样辅助函数、质量/尺寸/缓冲校验、错误类型、候选路径解析、解码预算/溢出/畸形头对抗测试）无需 `libturbojpeg` 即可运行。

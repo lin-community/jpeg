@@ -1,0 +1,138 @@
+//! TurboJPEG C ABI constants, enums, and `@ReprC` structures.
+
+import core.ffi
+
+pub const TJ_NUMINIT: I32 = 3
+pub const TJ_NUMSAMP: I32 = 7
+pub const TJ_NUMPF: I32 = 12
+pub const TJ_NUMCS: I32 = 5
+pub const TJ_NUMERR: I32 = 2
+pub const TJ_NUMXOP: I32 = 8
+pub const TJXOPT_PERFECT: I32 = 1
+pub const TJXOPT_TRIM: I32 = 2
+pub const TJXOPT_CROP: I32 = 4
+pub const TJXOPT_GRAY: I32 = 8
+pub const TJXOPT_NOOUTPUT: I32 = 16
+pub const TJXOPT_PROGRESSIVE: I32 = 32
+pub const TJXOPT_COPYNONE: I32 = 64
+pub const TJXOPT_ARITHMETIC: I32 = 128
+pub const TJXOPT_OPTIMIZE: I32 = 256
+pub const TJ_BGR: I32 = 1
+pub const TJ_ALPHAFIRST: I32 = 64
+pub const TJ_YUV: I32 = 512
+pub const TJFLAG_BOTTOMUP: I32 = 2
+pub const TJFLAG_FORCEMMX: I32 = 8
+pub const TJFLAG_FORCESSE: I32 = 16
+pub const TJFLAG_FORCESSE2: I32 = 32
+pub const TJFLAG_FORCESSE3: I32 = 128
+pub const TJFLAG_FASTUPSAMPLE: I32 = 256
+pub const TJFLAG_NOREALLOC: I32 = 1024
+pub const TJFLAG_FASTDCT: I32 = 2048
+pub const TJFLAG_ACCURATEDCT: I32 = 4096
+pub const TJFLAG_STOPONWARNING: I32 = 8192
+pub const TJFLAG_PROGRESSIVE: I32 = 16384
+pub const TJFLAG_LIMITSCANS: I32 = 32768
+
+pub alias TJINIT = I32
+pub const TJINIT_COMPRESS: I32 = 0
+pub const TJINIT_DECOMPRESS: I32 = 1
+pub const TJINIT_TRANSFORM: I32 = 2
+
+pub alias TJSAMP = I32
+pub const TJSAMP_444: I32 = 0
+pub const TJSAMP_422: I32 = 1
+pub const TJSAMP_420: I32 = 2
+pub const TJSAMP_GRAY: I32 = 3
+pub const TJSAMP_440: I32 = 4
+pub const TJSAMP_411: I32 = 5
+pub const TJSAMP_441: I32 = 6
+pub const TJSAMP_UNKNOWN: I32 = -1
+
+pub alias TJPF = I32
+pub const TJPF_RGB: I32 = 0
+pub const TJPF_BGR: I32 = 1
+pub const TJPF_RGBX: I32 = 2
+pub const TJPF_BGRX: I32 = 3
+pub const TJPF_XBGR: I32 = 4
+pub const TJPF_XRGB: I32 = 5
+pub const TJPF_GRAY: I32 = 6
+pub const TJPF_RGBA: I32 = 7
+pub const TJPF_BGRA: I32 = 8
+pub const TJPF_ABGR: I32 = 9
+pub const TJPF_ARGB: I32 = 10
+pub const TJPF_CMYK: I32 = 11
+pub const TJPF_UNKNOWN: I32 = -1
+
+pub alias TJCS = I32
+pub const TJCS_RGB: I32 = 0
+pub const TJCS_YCbCr: I32 = 1
+pub const TJCS_GRAY: I32 = 2
+pub const TJCS_CMYK: I32 = 3
+pub const TJCS_YCCK: I32 = 4
+
+pub alias TJPARAM = I32
+pub const TJPARAM_STOPONWARNING: I32 = 0
+pub const TJPARAM_BOTTOMUP: I32 = 1
+pub const TJPARAM_NOREALLOC: I32 = 2
+pub const TJPARAM_QUALITY: I32 = 3
+pub const TJPARAM_SUBSAMP: I32 = 4
+pub const TJPARAM_JPEGWIDTH: I32 = 5
+pub const TJPARAM_JPEGHEIGHT: I32 = 6
+pub const TJPARAM_PRECISION: I32 = 7
+pub const TJPARAM_COLORSPACE: I32 = 8
+pub const TJPARAM_FASTUPSAMPLE: I32 = 9
+pub const TJPARAM_FASTDCT: I32 = 10
+pub const TJPARAM_OPTIMIZE: I32 = 11
+pub const TJPARAM_PROGRESSIVE: I32 = 12
+pub const TJPARAM_SCANLIMIT: I32 = 13
+pub const TJPARAM_ARITHMETIC: I32 = 14
+pub const TJPARAM_LOSSLESS: I32 = 15
+pub const TJPARAM_LOSSLESSPSV: I32 = 16
+pub const TJPARAM_LOSSLESSPT: I32 = 17
+pub const TJPARAM_RESTARTBLOCKS: I32 = 18
+pub const TJPARAM_RESTARTROWS: I32 = 19
+pub const TJPARAM_XDENSITY: I32 = 20
+pub const TJPARAM_YDENSITY: I32 = 21
+pub const TJPARAM_DENSITYUNITS: I32 = 22
+pub const TJPARAM_MAXMEMORY: I32 = 23
+pub const TJPARAM_MAXPIXELS: I32 = 24
+pub const TJPARAM_SAVEMARKERS: I32 = 25
+
+pub alias TJERR = I32
+pub const TJERR_WARNING: I32 = 0
+pub const TJERR_FATAL: I32 = 1
+
+pub alias TJXOP = I32
+pub const TJXOP_NONE: I32 = 0
+pub const TJXOP_HFLIP: I32 = 1
+pub const TJXOP_VFLIP: I32 = 2
+pub const TJXOP_TRANSPOSE: I32 = 3
+pub const TJXOP_TRANSVERSE: I32 = 4
+pub const TJXOP_ROT90: I32 = 5
+pub const TJXOP_ROT180: I32 = 6
+pub const TJXOP_ROT270: I32 = 7
+
+@ReprC
+pub struct tjscalingfactor {
+	pub num: I32
+	pub denom: I32
+}
+
+@ReprC
+pub struct tjregion {
+	pub x: I32
+	pub y: I32
+	pub w: I32
+	pub h: I32
+}
+
+@ReprC
+pub struct tjtransform {
+	pub r: tjregion
+	pub op: I32
+	pub options: I32
+	pub data: ?*ffi.CVoid
+	pub customFilter: ?ffi.CFunc[(?*I16, tjregion, tjregion, I32, I32, ?*tjtransform) -> I32]
+}
+
+pub alias tjhandle = ?*ffi.CVoid

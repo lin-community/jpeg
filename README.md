@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-JPEG (`libjpeg-turbo` / TurboJPEG) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) `>=0.22.0`, built on `core.ffi` C ABI types, `std.ffi` C-string helpers, and `lin-community/dynload` (`>=0.1.5`) for runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
+JPEG (`libjpeg-turbo` / TurboJPEG) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) `>=0.22.0`, built on `core.ffi` C ABI types, `std.ffi` C-string helpers, and `lin-community/dynload` (`>=0.1.7`) for runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
 
 ---
 
@@ -79,7 +79,7 @@ Add to `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/jpeg" = "0.1.3"
+"lin-community/jpeg" = "0.1.6"
 ```
 
 Example:
@@ -108,8 +108,12 @@ fun Main() -> Unit ! jpeg.JpegError {
 
 ```bash
 lin fmt --check .
-lin check --deny-warnings .
+lin check --deny-warnings --include-tests .
 lin test --no-cache -v .
+lin test --no-cache --opt speed -v .
+lin test --no-cache --race .
+lin test --no-cache --ubsan .
+lin bench --opt speed --time 100ms --samples 3 .
 ```
 
 - Offline unit tests (constants, pixel format/subsampling helpers, quality/dimension/buffer validation, error types, candidate path resolution, decode budget/overflow/malformed-header adversarial tests) always run without requiring `libturbojpeg`.
